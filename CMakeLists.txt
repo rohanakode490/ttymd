@@ -4,6 +4,9 @@ project(mdpreview C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# MD4C would otherwise switch every library in the project to shared.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
 include(FetchContent)
 FetchContent_Declare(stb
   GIT_REPOSITORY https://github.com/nothings/stb
@@ -20,7 +23,11 @@ FetchContent_Declare(microtex
   GIT_REPOSITORY https://github.com/NanoMichael/MicroTeX
   GIT_TAG 086f4eb740270b28bd0c61a0a359aea9300d61ae
   EXCLUDE_FROM_ALL)
-FetchContent_MakeAvailable(stb ftxui microtex)
+FetchContent_Declare(md4c
+  GIT_REPOSITORY https://github.com/mity/md4c
+  GIT_TAG 7fc1815a5eeba2af7d6120a76202bf59f3b6e6e4  # v0.6.0
+  EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(stb ftxui microtex md4c)
 
 find_package(Fontconfig REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -32,6 +39,12 @@ target_include_directories(render PUBLIC src)
 add_library(terminal src/terminal.cpp)
 target_link_libraries(terminal PUBLIC render)
 target_include_directories(terminal SYSTEM PRIVATE ${stb_SOURCE_DIR})
+
+# entity.c: MD4C's table of named HTML entities.
+add_library(markdown src/markdown.cpp ${md4c_SOURCE_DIR}/src/entity.c)
+target_include_directories(markdown PUBLIC src)
+target_include_directories(markdown SYSTEM PRIVATE ${md4c_SOURCE_DIR}/src)
+target_link_libraries(markdown PRIVATE md4c ftxui::screen)
 
 add_library(viewer src/viewer.cpp)
 target_link_libraries(viewer PUBLIC render ftxui::dom ftxui::screen)
@@ -48,6 +61,9 @@ target_compile_definitions(formula PRIVATE
 add_executable(mdshow src/main.cpp)
 target_link_libraries(mdshow terminal formula)
 
+add_executable(mdpreview src/preview_main.cpp)
+target_link_libraries(mdpreview markdown terminal ftxui::component ftxui::dom ftxui::screen)
+
 add_executable(mdscroll src/scroll_main.cpp)
 target_link_libraries(mdscroll terminal viewer ftxui::component)
 
@@ -63,3 +79,7 @@ add_test(NAME viewer COMMAND test_viewer)
 add_executable(test_formula tests/test_formula.cpp)
 target_link_libraries(test_formula formula)
 add_test(NAME formula COMMAND test_formula)
+
+add_executable(test_markdown tests/test_markdown.cpp)
+target_link_libraries(test_markdown markdown ftxui::screen)
+add_test(NAME markdown COMMAND test_markdown)
