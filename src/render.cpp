@@ -131,6 +131,19 @@ std::string kitty_delete(std::uint32_t id, bool tmux) {
     return out;
 }
 
+Bitmap pad(const Image& img, int width, int height) {
+    Bitmap out;
+    out.width = std::max(width, img.width);
+    out.height = std::max(height, img.height);
+    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height * 4, 0);
+    for (int y = 0; y < img.height; ++y) {
+        const std::uint8_t* from = img.rgba + static_cast<std::size_t>(y) * img.width * 4;
+        std::copy(from, from + static_cast<std::size_t>(img.width) * 4,
+                  out.rgba.begin() + static_cast<std::size_t>(y) * out.width * 4);
+    }
+    return out;
+}
+
 Bitmap shrink(const Image& img, int width, int height) {
     Bitmap out;
     out.width = std::clamp(width, 1, img.width);

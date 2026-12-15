@@ -62,7 +62,7 @@ else()
 endif()
 
 # entity.c: MD4C's table of named HTML entities.
-add_library(markdown src/markdown.cpp ${md4c_SOURCE_DIR}/src/entity.c)
+add_library(markdown src/markdown.cpp src/unicode_math.cpp ${md4c_SOURCE_DIR}/src/entity.c)
 target_include_directories(markdown PUBLIC src)
 target_include_directories(markdown SYSTEM PRIVATE ${md4c_SOURCE_DIR}/src)
 target_link_libraries(markdown PUBLIC render PRIVATE md4c ftxui::screen)
@@ -79,11 +79,14 @@ target_link_libraries(formula PRIVATE microtex PkgConfig::CAIRO_LIBS Fontconfig:
 target_compile_definitions(formula PRIVATE
   MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math")
 
+add_library(diagram src/diagram.cpp)
+target_link_libraries(diagram PUBLIC render PRIVATE images)
+
 add_executable(mdshow src/main.cpp)
 target_link_libraries(mdshow terminal images formula)
 
 add_executable(mdpreview src/preview_main.cpp)
-target_link_libraries(mdpreview markdown terminal images viewer ftxui::component ftxui::dom ftxui::screen)
+target_link_libraries(mdpreview markdown terminal images viewer formula diagram ftxui::component ftxui::dom ftxui::screen)
 
 add_executable(mdscroll src/scroll_main.cpp)
 target_link_libraries(mdscroll terminal images viewer ftxui::component)
@@ -109,3 +112,8 @@ add_executable(test_images tests/test_images.cpp)
 target_link_libraries(test_images images)
 target_compile_definitions(test_images PRIVATE SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample/images")
 add_test(NAME images COMMAND test_images)
+
+add_executable(test_diagram tests/test_diagram.cpp)
+target_link_libraries(test_diagram diagram)
+target_compile_definitions(test_diagram PRIVATE SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample/images")
+add_test(NAME diagram COMMAND test_diagram)

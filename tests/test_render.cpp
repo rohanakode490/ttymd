@@ -49,5 +49,11 @@ int main() {
     assert(block_image({two, 1, 2}, {1, 1}) ==
            "\x1b[38;2;255;0;0m\x1b[48;2;0;0;255m\xE2\x96\x80\x1b[0m\n");
 
+    // padding keeps the pixels where they are and adds clear space right and below
+    const Bitmap padded = pad({two, 1, 2}, 2, 3);
+    assert(padded.width == 2 && padded.height == 3 && padded.rgba.size() == 24);
+    assert(padded.rgba[0] == 255 && padded.rgba[8 + 2] == 255 && padded.rgba[7] == 0 &&
+           padded.rgba[23] == 0);
+
     std::puts("PASS");
 }

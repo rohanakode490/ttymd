@@ -27,6 +27,12 @@ struct Span {
 };
 using Line = std::vector<Span>;
 
+// An image source starting with this is a formula: the rest is its LaTeX. Control characters
+// are removed from document text, so a document cannot forge it.
+constexpr char kFormula = '\x01';
+// Likewise for a Mermaid diagram: the rest is its source.
+constexpr char kDiagram = '\x02';
+
 // How many cells to give the image `src`, at most `max_cols` wide. `width_px` is the width the
 // document asked for, or 0. {0, 0} means it cannot be shown, and its alt text is used.
 using ImageSizer = std::function<Size(const std::string& src, int max_cols, int width_px)>;

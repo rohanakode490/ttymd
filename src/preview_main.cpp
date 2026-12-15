@@ -19,6 +19,8 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include "diagram.hpp"
+#include "formula.hpp"
 #include "images.hpp"
 #include "markdown.hpp"
 #include "terminal.hpp"
@@ -27,6 +29,16 @@
 using namespace ftxui;
 
 namespace {
+
+constexpr int kLeftMargin = 4, kRightMargin = 1;
+
+bool read_file(const char* path, std::string& out) {
+    std::ifstream file(path, std::ios::binary);
+    std::string content{std::istreambuf_iterator<char>(file), {}};
+    if (!file.is_open() || file.bad()) return false;
+    out = std::move(content);
+    return true;
+}
 
 // Palette colours, so the terminal's theme decides the actual shades.
 Element span_element(const Span& s) {
@@ -56,6 +68,11 @@ public:
 
     // Cells for the image, or {0, 0} to show its alt text instead.
     Size size(const std::string& src, int max_cols, int width_px) {
+        // block characters cannot show a formula legibly: let it fall back to symbols
+        // the same for diagrams, which then show as their source
+        if (!term_.kitty && !src.empty() && (src[0] == kFormula || src[0] == kDiagram)) {
+            return {0, 0};
+        }
         const Bitmap& bitmap = load(src);
         if (bitmap.width == 0) return {0, 0};
         int w = bitmap.width, h = bitmap.height;
@@ -65,6 +82,9 @@ public:
         }
         return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows);
     }
+
+    // Why a diagram was left as code, for the status line.
+    const std::string& problem() const { return problem_; }
 
     // One row of a picture that size() accepted.
     Element row(const std::string& src, Size size, int row) {
@@ -89,9 +109,38 @@ public:
         sent_.clear();
     }
 
+    // Images on disk may have changed.
+    void reload() {
+        forget();
+        loaded_.clear();
+        problem_.clear();
+        timeouts_ = 0;
+    }
+
 private:
     const Bitmap& load(const std::string& src) {
         const auto [at, is_new] = loaded_.try_emplace(src);
+        if (is_new && !src.empty() && src[0] == kFormula) {
+            // a document full of formulas that never finish must not freeze the viewer
+            if (timeouts_ < 3) {
+                std::string error;
+                // shortcut: white ink for dark terminals; ask the terminal for its colours later.
+                at->second = render_formula(src.substr(1), term_.cell_h * 1.1f, 0xffffff, error);
+                if (error == "formula took too long") ++timeouts_;
+            }
+            return at->second;
+        }
+        if (is_new && !src.empty() && src[0] == kDiagram) {
+            if (timeouts_ < 3) {
+                std::string error;
+                at->second = render_diagram(src.substr(1), error);
+                if (!error.empty()) {
+                    problem_ = error;
+                    ++timeouts_;  // stop trying after a few failures
+                }
+            }
+            return at->second;
+        }
         // Local files only. A document must not make the viewer go on the network.
         if (is_new && src.find("://") == std::string::npos && src.rfind("data:", 0) != 0) {
             std::string error;
@@ -115,8 +164,13 @@ private:
     }
 
     void send(const Image& image, Size size, std::uint32_t id) {
-        // no more pixels than the cells can show
-        Bitmap small = shrink(image, size.cols * term_.cell_w, size.rows * term_.cell_h);
+        // Kitty scales a picture to fill its cells. Shrink to fit inside them, then pad to
+        // their exact size, so nothing is stretched or blurred.
+        const int box_w = size.cols * term_.cell_w, box_h = size.rows * term_.cell_h;
+        const double scale = std::min({1.0, static_cast<double>(box_w) / image.width,
+                                       static_cast<double>(box_h) / image.height});
+        const Bitmap shrunk = shrink(image, image.width * scale, image.height * scale);
+        Bitmap small = pad({shrunk.rgba.data(), shrunk.width, shrunk.height}, box_w, box_h);
         // after drawing, and on the alternate screen, where Kitty keeps its own images
         screen_.Post([this, small = std::move(small), size, id] {
             std::cout << kitty_transmit({small.rgba.data(), small.width, small.height}, size, id,
@@ -129,6 +183,8 @@ private:
     const TermInfo& term_;
     ScreenInteractive& screen_;
     std::uint32_t next_;
+    int timeouts_ = 0;
+    std::string problem_;
     std::map<std::string, Bitmap> loaded_;
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
 };
@@ -159,9 +215,8 @@ int main(int argc, char** argv) {
         std::fputs("usage: mdpreview FILE.md\n", stderr);
         return 2;
     }
-    std::ifstream file(argv[1], std::ios::binary);
-    const std::string source{std::istreambuf_iterator<char>(file), {}};
-    if (!file.is_open() || file.bad()) {
+    std::string source;
+    if (!read_file(argv[1], source)) {
         std::fprintf(stderr, "mdpreview: cannot read %s\n", argv[1]);
         return 1;
     }
@@ -183,6 +238,7 @@ int main(int argc, char** argv) {
     };
     std::vector<Line> lines;
     int width = 0, offset = 0;
+    bool stale = true;  // the layout needs to be redone
     std::deque<CopyButton> buttons;
     std::string status;
     const auto copy = [&](const std::string& code) {
@@ -194,13 +250,17 @@ int main(int argc, char** argv) {
 
     auto page = Renderer([&] {
         const int height = std::max(1, screen.dimy() - 1);
-        if (screen.dimx() != width) {
+        const int columns = std::max(1, screen.dimx() - kLeftMargin - kRightMargin);
+        if (stale || columns != width) {
             const std::size_t before = lines.size();
-            width = std::max(1, screen.dimx());
+            const bool resized = columns != width;
+            width = columns;
+            stale = false;
             pictures.forget();
             lines = layout_markdown(source, width, sizer);
-            // stay at roughly the same place in the document
-            if (before) offset = static_cast<int>(offset * lines.size() / before);
+            if (!pictures.problem().empty()) status = pictures.problem();
+            // after a resize, stay at roughly the same place in the document
+            if (before && resized) offset = static_cast<int>(offset * lines.size() / before);
         }
         const int total = static_cast<int>(lines.size());
         const int last = std::max(0, total - height);
@@ -208,10 +268,11 @@ int main(int argc, char** argv) {
         Elements visible;
         buttons.clear();
         for (int i = offset; i < std::min(total, offset + height); ++i) {
-            visible.push_back(line_element(lines[i], buttons, pictures));
+            visible.push_back(hbox({text(std::string(kLeftMargin, ' ')),
+                                    line_element(lines[i], buttons, pictures)}));
         }
         const int percent = last ? offset * 100 / last : 100;
-        const std::string help = "j/k scroll  space page  c copy  q quit";
+        const std::string help = "j/k scroll  space page  c copy  r reload  q quit";
         return vbox({vbox(std::move(visible)) | flex,
                      text(" " + std::to_string(percent) + "%  " +
                           (status.empty() ? help : status)) |
@@ -246,6 +307,16 @@ int main(int argc, char** argv) {
         if (step) {
             status.clear();
             offset += step;  // clamped on the next draw
+            return true;
+        }
+        if (event == Event::Character('r')) {
+            if (read_file(argv[1], source)) {
+                pictures.reload();
+                stale = true;
+                status = "reloaded";
+            } else {
+                status = "cannot read the file";
+            }
             return true;
         }
         if (event == Event::Character('q')) {

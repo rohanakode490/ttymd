@@ -8,6 +8,7 @@
 #include <ftxui/screen/string.hpp>
 
 #include "markdown.hpp"
+#include "unicode_math.hpp"
 
 static std::string plain(const std::string& md, int width = 40) {
     std::string out;
@@ -45,6 +46,14 @@ static std::vector<std::string> buttons(const std::string& md, int width = 40) {
 
 // "ok.png" can be shown as 4 x 2 cells (or `px` / 10 columns wide); anything else cannot
 static Size fake_sizer(const std::string& src, int max_cols, int px) {
+    if (!src.empty() && src[0] == kFormula) {  // typesets anything except "bad"
+        if (src.find("bad") != std::string::npos) return {0, 0};
+        return {std::min(max_cols, 6), 2};
+    }
+    if (!src.empty() && src[0] == kDiagram) {  // draws anything except "bad"
+        if (src.find("bad") != std::string::npos) return {0, 0};
+        return {std::min(max_cols, 8), 2};
+    }
     if (src != "ok.png") return {0, 0};
     return {std::min(max_cols, px ? px / 10 : 4), 2};
 }
@@ -84,6 +93,23 @@ int main() {
     expect_images("<p align=\"center\">\n<img src='ok.png'>\ncaption\n</p>",
                   "<0/2:4>\n<1/2:4>\n\ncaption\n");
 
+    // display math takes rows like a picture; inline math stays in the line
+    expect_images("$$\nx^2\n$$", "<0/2:6>\n<1/2:6>\n");
+    expect_images("```math\nx\n```", "<0/2:6>\n<1/2:6>\n");
+    expect_images("a $x^2$ b", "a x² b\n");
+    expect_images("so:\n$$x$$\nthen", "so:\n\n<0/2:6>\n<1/2:6>\n\nthen\n");
+    expect_images("$$bad$$", "  bad\n");  // cannot be typeset
+    expect_images("| a |\n|---|\n| $$x$$ |", "a\n─\nx\n");
+    for (const Line& line : layout_markdown("$$x$$", 40, fake_sizer))
+        for (const Span& s : line) assert(s.image == std::string(1, kFormula) + "x");
+    // a document cannot pass an image off as a formula
+    expect_images("![f](<\x01x>)", "[image: f]\n");
+
+    // a Mermaid block is a picture when it can be drawn, and code when it cannot
+    expect_images("```mermaid\ngraph LR\n```", "<0/2:8>\n<1/2:8>\n");
+    expect_images("```mermaid\nbad\n```", "mermaid[ copy ]\n  bad\n", 15);
+    expect("```mermaid\nA\n```", "mermaid[ copy ]\n  A\n", 15);  // no pictures at all
+
     // what cannot be drawn keeps its alt text
     expect_images("![gone](no.png)", "[image: gone]\n");
     expect_images("| a |\n|---|\n| ![in table](ok.png) |",
@@ -117,7 +143,31 @@ int main() {
     expect("a\n\n---\n\nb", "a\n\n──────\n\nb\n", 6);
 
     // code keeps its spacing; long lines continue instead of being cut
-    expect("```py\nif x:\n    y  = 1\n```", "py      [ copy ]\n  if x:\n      y  = 1\n", 16);
+    // a box with a space of padding inside; the language and button sit on its top edge
+    expect("```py\nif x:\n    y  = 1\n```",
+           "╭─ py ────[ copy ]─╮\n"
+           "│ if x:            │\n"
+           "│     y  = 1       │\n"
+           "╰──────────────────╯\n",
+           20);
+    expect("```\nabcdefghijklmnop\n```",
+           "╭──────[ copy ]─╮\n"
+           "│ abcdefghijklm │\n"
+           "│ nop           │\n"
+           "╰───────────────╯\n",
+           17);
+    expect("```\n日本語日本語日\n```",  // wide characters keep the right edge straight
+           "╭──────[ copy ]─╮\n"
+           "│ 日本語日本語  │\n"
+           "│ 日            │\n"
+           "╰───────────────╯\n",
+           17);
+    for (const Line& line : layout_markdown("> ```a-very-long-language-name\n> x\n> ```", 24)) {
+        std::string text;
+        for (const Span& s : line) text += s.text;
+        assert(ftxui::string_width(text) == 24);
+    }
+    // too narrow for a box: the plain form
     expect("```\nabcdefgh\n```", "[ copy ]\n  abcdef\n  gh\n", 8);
 
     // a button copies the source exactly, without wrapping, indent or final newline
@@ -145,8 +195,31 @@ int main() {
     // images and math are not drawn yet
     expect("![a cat](cat.png)", "[image: a cat]\n");
     expect("<img src=\"a.png\" alt=\"logo\" width=\"9\">", "[image: logo]\n");
-    expect("so $E=mc^2$ costs $5 and $10", "so $E=mc^2$ costs $5 and $10\n");
-    expect("$$\na+b\n$$", "$$ a+b $$\n");
+    expect("so $E=mc^2$ costs $5 and $10", "so E=mc² costs $5 and $10\n");
+    // without pictures, display math is symbols on a line of its own
+    expect("a\n\n$$\n\\alpha^2\n$$", "a\n\n  α²\n");
+    expect("```math\nx \\le y\n```", "  x ≤ y\n");
+
+    const auto math = [](const char* tex, const char* want) {
+        const std::string got = unicode_math(tex);
+        if (got != want) {
+            std::cerr << tex << ": want " << want << " got " << got << "\n";
+            assert(false);
+        }
+    };
+    math("E = mc^2", "E = mc²");
+    math("\\alpha + \\beta \\le \\gamma", "α + β ≤ γ");
+    math("\\frac{a}{b}", "a/b");
+    math("\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}", "(-b ± √(b² - 4ac))/(2a)");
+    math("\\sum_{i=1}^{n} i", "∑ᵢ₌₁ⁿ i");
+    math("\\int_0^\\infty e^{-x^2}\\,dx", "∫₀^∞ e^(-x²) dx");
+    math("x_{max} \\qquad y^{Q}", "xₘₐₓ  y^Q");
+    math("\\mathbb{R}^n \\to \\text{real numbers}", "ℝⁿ → real numbers");
+    math("\\left( x \\right) \\{ y \\} \\$5", "( x ) { y } $5");
+    math("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", "(a b; c d)");
+    math("\\nosuch{x}", "\\nosuch x");
+    for (const char* bad : {"\\frac{", "}}}", "^", "_", "\\", "\\sqrt", "\\begin{"}) unicode_math(bad);
+    unicode_math(std::string(100000, '{'));
 
     expect("x &amp; y &lt;z&gt; &#65;", "x & y <z> A\n");
     expect("<!-- hidden -->\n\n<p>kept</p>", "kept\n");

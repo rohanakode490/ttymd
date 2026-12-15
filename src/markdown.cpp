@@ -1,4 +1,5 @@
 #include "markdown.hpp"
+#include "unicode_math.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -303,31 +304,87 @@ struct Layout {
         gap_wanted = true;
     }
 
-    // Language on the left, copy button on the right.
-    void code_header(const std::string& body) {
+    static std::string repeat(const std::string& s, int times) {
+        std::string out;
+        for (int i = 0; i < times; ++i) out += s;
+        return out;
+    }
+
+    // The top edge of the box, or in a narrow window a plain line: language, copy button.
+    void code_header(const std::string& body, bool boxed) {
         const std::string button = body.empty() ? "" : "[ copy ]";
-        const int space = room() - static_cast<int>(button.size()) - 1;
-        const std::string name = ftxui::string_width(lang) <= space ? lang : "";
+        const int width = room(), button_width = static_cast<int>(button.size());
         Line line;
-        add(line, name, kDim, "");
-        if (!button.empty()) {
-            const int pad = room() - ftxui::string_width(name) - static_cast<int>(button.size());
-            add(line, std::string(std::max(0, pad), ' '), 0, "");
-            line.push_back({button, kBold, "", body});
+        if (boxed) {
+            // "╭─ " name " " ─── button "─╮"
+            const bool named = !lang.empty() && ftxui::string_width(lang) <= width - button_width - 7;
+            const std::string name = named ? " " + lang + " " : "";
+            add(line, named ? "╭─" : "╭", kDim, "");
+            add(line, name, kDim, "");
+            const int fill = width - (named ? 2 : 1) - ftxui::string_width(name) - button_width - 2;
+            add(line, repeat("─", fill), kDim, "");
+            if (!button.empty()) line.push_back({button, kBold, "", body});
+            else add(line, repeat("─", button_width), kDim, "");
+            add(line, "─╮", kDim, "");
+        } else {
+            const std::string name =
+                ftxui::string_width(lang) <= width - button_width ? lang : "";
+            add(line, name, kDim, "");
+            if (!button.empty()) {
+                const int pad = width - ftxui::string_width(name) - button_width;
+                add(line, std::string(std::max(0, pad), ' '), 0, "");
+                line.push_back({button, kBold, "", body});
+            }
         }
         if (!line.empty()) emit(line);
     }
 
-    // MD4C reports a code line's leading tabs as spaces, which would break a pasted Makefile.
-    // `data` points at the line's first real character; put back the tabs that precede it.
-    void restore_tabs(const char* data) {
-        const std::less<const char*> before;
-        if (before(data, source) || !before(data, source + source_size) || *data == ' ') return;
-        std::size_t tabs = 0;
-        while (data - tabs > source && data[-1 - static_cast<std::ptrdiff_t>(tabs)] == '\t') ++tabs;
-        const std::size_t end = raw.find_last_not_of(' ') + 1;  // 0 when all spaces
-        tabs = std::min(tabs, (raw.size() - end) / 4);
-        raw.replace(raw.size() - tabs * 4, tabs * 4, tabs, '\t');
+    // One row span per line of the picture.
+    void picture_rows(const std::string& name, Size size) {
+        flush();
+        gap();
+        for (int row = 0; row < size.rows; ++row) {
+            Span span{std::string(size.cols, ' '), 0, "", ""};
+            span.image = name;
+            span.image_row = row;
+            span.image_rows = size.rows;
+            emit({span});
+        }
+        gap_wanted = true;
+    }
+
+    // A Mermaid block drawn as a picture, or false to show it as code.
+    bool diagram(const std::string& source_text) {
+        if (in_table || !images) return false;
+        const std::string name = kDiagram + clean(source_text);
+        const Size size = images(name, room(), 0);
+        if (size.cols <= 0 || size.rows <= 0) return false;
+        picture_rows(name, size);
+        return true;
+    }
+
+    // Display math gets lines of its own: typeset if possible, else as symbols.
+    void display_math(const std::string& tex) {
+        if (!in_table && images) {
+            const std::string name = kFormula + clean(tex);
+            const Size size = images(name, room(), 0);
+            if (size.cols > 0 && size.rows > 0) {
+                picture_rows(name, size);
+                return;
+            }
+        }
+        const std::string shown = unicode_math(clean(tex));
+        if (in_table) {
+            say(shown);
+            return;
+        }
+        flush();
+        gap();
+        for (Line part : wrap({{shown, 0, "", ""}}, std::max(1, room() - 2))) {
+            part.insert(part.begin(), {"  ", 0, "", ""});
+            emit(part);
+        }
+        gap_wanted = true;
     }
 
     // A drawable image takes rows of its own; anything else is named in the text.
@@ -341,16 +398,7 @@ struct Layout {
             --dim;
             return;
         }
-        flush();
-        gap();
-        for (int row = 0; row < size.rows; ++row) {
-            Span span{std::string(size.cols, ' '), 0, "", ""};
-            span.image = name;
-            span.image_row = row;
-            span.image_rows = size.rows;
-            emit({span});
-        }
-        gap_wanted = true;
+        picture_rows(name, size);
     }
 
     void html(const std::string& source_html, bool block) {
@@ -369,15 +417,35 @@ struct Layout {
         if (block) flush();
     }
 
+    // MD4C reports a code line's leading tabs as spaces, which would break a pasted Makefile.
+    // `data` points at the line's first real character; put back the tabs that precede it.
+    void restore_tabs(const char* data) {
+        const std::less<const char*> before;
+        if (before(data, source) || !before(data, source + source_size) || *data == ' ') return;
+        std::size_t tabs = 0;
+        while (data - tabs > source && data[-1 - static_cast<std::ptrdiff_t>(tabs)] == '\t') ++tabs;
+        const std::size_t end = raw.find_last_not_of(' ') + 1;  // 0 when all spaces
+        tabs = std::min(tabs, (raw.size() - end) / 4);
+        raw.replace(raw.size() - tabs * 4, tabs * 4, tabs, '\t');
+    }
+
     void code_block() {
-        const int inner = std::max(1, room() - 2);
+        const bool boxed = room() >= 16;
+        const int inner = std::max(1, room() - (boxed ? 4 : 2));
         std::string body = clean(raw);
         if (!body.empty() && body.back() == '\n') body.pop_back();
-        code_header(body);
+        code_header(body, boxed);
         std::string row;
         int used = 0;
         const auto put = [&] {
-            emit({{"  " + row, kCode, ""}});
+            if (boxed) {
+                emit({{"│ ", kDim, ""},
+                      {row, kCode, ""},
+                      {std::string(inner - used, ' '), 0, ""},
+                      {" │", kDim, ""}});
+            } else {
+                emit({{"  " + row, kCode, ""}});
+            }
             row.clear();
             used = 0;
         };
@@ -394,6 +462,7 @@ struct Layout {
             used += w;
         }
         put();
+        if (boxed) emit({{"╰" + repeat("─", room() - 2) + "╯", kDim, ""}});
     }
 
     void table_block() {
@@ -567,9 +636,13 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
             l.prefixes.pop_back();
             break;
         case MD_BLOCK_CODE:
-            l.code_block();
             l.in_code = false;
-            l.gap_wanted = true;
+            if (l.lang == "math") {
+                l.display_math(l.raw);
+            } else if (l.lang != "mermaid" || !l.diagram(l.raw)) {
+                l.code_block();
+                l.gap_wanted = true;
+            }
             break;
         case MD_BLOCK_HTML:
             l.in_html = false;
@@ -651,11 +724,12 @@ int leave_span(MD_SPANTYPE type, void*, void* user) {
                 l.in_math = false;
                 break;
             }
-            // not typeset yet: show the source, on one line
-            std::replace(l.raw.begin(), l.raw.end(), '\n', ' ');
-            const std::string mark = type == MD_SPAN_LATEXMATH ? "$" : "$$";
-            l.say(mark + l.raw + mark);
             l.in_math = false;
+            if (type == MD_SPAN_LATEXMATH) {  // a line is one cell high: symbols only
+                l.say(unicode_math(l.raw));
+            } else {
+                l.display_math(l.raw);
+            }
             break;
         }
         default: break;
@@ -670,7 +744,8 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
         if (l.in_code) l.restore_tabs(data);
         l.raw += s;
     } else if (l.in_math) {
-        l.raw += type == MD_TEXT_SOFTBR || type == MD_TEXT_BR ? " " : s;
+        // newlines matter in LaTeX: they end a % comment
+        l.raw += type == MD_TEXT_SOFTBR || type == MD_TEXT_BR ? "\n" : s;
     } else if (l.in_image) {
         l.alt += type == MD_TEXT_SOFTBR || type == MD_TEXT_BR ? " "
                  : type == MD_TEXT_ENTITY ? decode_entity(s) : s;

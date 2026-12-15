@@ -17,6 +17,9 @@ struct Bitmap {
     int width = 0, height = 0;       // 0 x 0 when there is no picture
 };
 
+// The image on a clear canvas at least as large, anchored top left.
+Bitmap pad(const Image& image, int width, int height);
+
 // A smaller copy, so large pictures are not sent to the terminal at full size.
 Bitmap shrink(const Image& image, int width, int height);
 
