@@ -30,7 +30,7 @@ using namespace ftxui;
 
 namespace {
 
-constexpr int kLeftMargin = 4, kRightMargin = 1;
+constexpr int kMargin = 4;  // columns left free on each side
 
 bool read_file(const char* path, std::string& out) {
     std::ifstream file(path, std::ios::binary);
@@ -250,7 +250,7 @@ int main(int argc, char** argv) {
 
     auto page = Renderer([&] {
         const int height = std::max(1, screen.dimy() - 1);
-        const int columns = std::max(1, screen.dimx() - kLeftMargin - kRightMargin);
+        const int columns = std::max(1, screen.dimx() - 2 * kMargin);
         if (stale || columns != width) {
             const std::size_t before = lines.size();
             const bool resized = columns != width;
@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
         Elements visible;
         buttons.clear();
         for (int i = offset; i < std::min(total, offset + height); ++i) {
-            visible.push_back(hbox({text(std::string(kLeftMargin, ' ')),
+            visible.push_back(hbox({text(std::string(kMargin, ' ')),
                                     line_element(lines[i], buttons, pictures)}));
         }
         const int percent = last ? offset * 100 / last : 100;
