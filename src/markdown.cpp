@@ -1,4 +1,5 @@
 #include "markdown.hpp"
+#include "math_layout.hpp"
 #include "unicode_math.hpp"
 
 #include <algorithm>
@@ -373,16 +374,24 @@ struct Layout {
                 return;
             }
         }
-        const std::string shown = unicode_math(clean(tex));
-        if (in_table) {
-            say(shown);
+        const std::string cleaned = clean(tex);
+        if (in_table) {  // a cell is one line
+            say(unicode_math(cleaned));
             return;
         }
         flush();
         gap();
-        for (Line part : wrap({{shown, 0, "", ""}}, std::max(1, room() - 2))) {
-            part.insert(part.begin(), {"  ", 0, "", ""});
-            emit(part);
+        const std::vector<std::string> drawing = layout_math(cleaned, room() - 2);
+        if (!drawing.empty()) {
+            for (std::string row : drawing) {
+                while (!row.empty() && row.back() == ' ') row.pop_back();
+                emit({{row.empty() ? "" : "  " + row, 0, "", ""}});  // a blank row stays blank
+            }
+        } else {  // not drawable, or too wide: the one-line form, wrapped
+            for (Line part : wrap({{unicode_math(cleaned), 0, "", ""}}, std::max(1, room() - 2))) {
+                part.insert(part.begin(), {"  ", 0, "", ""});
+                emit(part);
+            }
         }
         gap_wanted = true;
     }
@@ -766,6 +775,8 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
 }
 
 }  // namespace
+
+std::string clean_for_display(const std::string& text) { return clean(text); }
 
 std::vector<Line> layout_markdown(const std::string& source, int width,
                                   const ImageSizer& images) {

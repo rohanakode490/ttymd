@@ -86,3 +86,4 @@ If your change adds an input path, include a hostile-input test in the same pull
 - A `--print` mode that writes the rendering into your scrollback like `cat`.
 - Search, and reloading automatically when the file changes.
 - Reading the terminal's colours so `--light` is not needed.
+- More LaTeX constructs in the 2D text drawing: `src/math_layout.cpp` (one function per construct; every drawing character sits in the `glyph` table at the top, and `tests/test_math_layout.cpp` pins each drawing exactly).

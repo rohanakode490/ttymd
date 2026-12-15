@@ -1,12 +1,17 @@
 // mdshow: spike for milestone 0, draws one image.
 #include <cstdio>
+#include <string>
+#include <vector>
 #include <cstring>
 #include <random>
 
 #include "formula.hpp"
 #include "images.hpp"
+#include "markdown.hpp"
+#include "math_layout.hpp"
 #include "render.hpp"
 #include "terminal.hpp"
+#include "unicode_math.hpp"
 
 int main(int argc, char** argv) {
     const bool math = argc == 3 && std::strcmp(argv[1], "--math") == 0;
@@ -15,6 +20,17 @@ int main(int argc, char** argv) {
         return 2;
     }
     const TermInfo term = detect_terminal();
+    if (math && !term.kitty) {
+        // Block characters drop thin strokes, so a formula would vanish: draw it as text.
+        const std::string tex = clean_for_display(argv[2]);  // never raw bytes onto the screen
+        std::vector<std::string> rows = layout_math(tex, term.cols - 2);
+        if (rows.empty()) rows = {unicode_math(tex)};
+        for (std::string& row : rows) {
+            while (!row.empty() && row.back() == ' ') row.pop_back();
+            std::printf("%s\n", row.c_str());
+        }
+        return 0;
+    }
     std::string error;
     Bitmap bitmap;
     if (math) {

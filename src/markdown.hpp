@@ -37,6 +37,9 @@ constexpr char kDiagram = '\x02';
 // document asked for, or 0. {0, 0} means it cannot be shown, and its alt text is used.
 using ImageSizer = std::function<Size(const std::string& src, int max_cols, int width_px)>;
 
+// Text with control characters dropped and invalid UTF-8 replaced: what may be shown on screen.
+std::string clean_for_display(const std::string& text);
+
 // Markdown as screen lines wrapped to `width` cells. Without a sizer images show as alt text.
 std::vector<Line> layout_markdown(const std::string& source, int width,
                                   const ImageSizer& images = {});

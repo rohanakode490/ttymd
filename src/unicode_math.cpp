@@ -35,32 +35,29 @@ const std::map<std::string, std::string>& symbols() {
         {"hbar", "ℏ"}, {"ell", "ℓ"}, {"quad", "  "}, {"qquad", "  "},
         // named functions are written as words
         {"sin", "sin"}, {"cos", "cos"}, {"tan", "tan"}, {"log", "log"}, {"ln", "ln"},
-        {"exp", "exp"}, {"lim", "lim"}, {"max", "max"}, {"min", "min"}, {"det", "det"}};
+        {"exp", "exp"}, {"lim", "lim"}, {"max", "max"}, {"min", "min"}, {"det", "det"},
+        {"sup", "sup"}, {"inf", "inf"}, {"bigcup", "⋃"}, {"bigcap", "⋂"}};
     return table;
 }
 
-std::string script(const std::string& s, bool super) {
+const std::map<std::string, std::string>& script_table(bool super) {
     static const std::map<std::string, std::string> up{
         {"0", "⁰"}, {"1", "¹"}, {"2", "²"}, {"3", "³"}, {"4", "⁴"}, {"5", "⁵"}, {"6", "⁶"},
         {"7", "⁷"}, {"8", "⁸"}, {"9", "⁹"}, {"+", "⁺"}, {"-", "⁻"}, {"=", "⁼"}, {"(", "⁽"},
-        {")", "⁾"}, {"n", "ⁿ"}, {"i", "ⁱ"}, {"T", "ᵀ"}, {"∞", "^∞"}};
+        {")", "⁾"}, {"n", "ⁿ"}, {"i", "ⁱ"}, {"T", "ᵀ"}};
     static const std::map<std::string, std::string> down{
         {"0", "₀"}, {"1", "₁"}, {"2", "₂"}, {"3", "₃"}, {"4", "₄"}, {"5", "₅"}, {"6", "₆"},
         {"7", "₇"}, {"8", "₈"}, {"9", "₉"}, {"+", "₊"}, {"-", "₋"}, {"=", "₌"}, {"(", "₍"},
         {")", "₎"}, {"a", "ₐ"}, {"e", "ₑ"}, {"i", "ᵢ"}, {"j", "ⱼ"}, {"k", "ₖ"}, {"m", "ₘ"},
         {"n", "ₙ"}, {"o", "ₒ"}, {"x", "ₓ"}};
-    const auto& table = super ? up : down;
-    std::string out;
-    for (const std::string& glyph : ftxui::Utf8ToGlyphs(s)) {
-        if (glyph.empty()) continue;
-        const auto at = table.find(glyph);
-        if (at == table.end()) {  // not every character has a small form: mark it instead
-            const std::string mark = super ? "^" : "_";
-            return ftxui::string_width(s) > 1 ? mark + "(" + s + ")" : mark + s;
-        }
-        out += at->second;
-    }
-    return out;
+    return super ? up : down;
+}
+
+// Not every character has a small form: mark the script instead.
+std::string script(const std::string& s, bool super) {
+    if (const auto small = math_script(s, super)) return *small;
+    const std::string mark = super ? "^" : "_";
+    return ftxui::string_width(s) > 1 ? mark + "(" + s + ")" : mark + s;
 }
 
 // A side of a fraction or root needs brackets when it is more than one thing: "2a" is a
@@ -164,6 +161,24 @@ struct Reader {
 };
 
 }  // namespace
+
+std::optional<std::string> math_symbol(const std::string& command) {
+    const auto at = symbols().find(command);
+    if (at == symbols().end()) return std::nullopt;
+    return at->second;
+}
+
+std::optional<std::string> math_script(const std::string& text, bool super) {
+    const auto& table = script_table(super);
+    std::string out;
+    for (const std::string& glyph : ftxui::Utf8ToGlyphs(text)) {
+        if (glyph.empty()) continue;
+        const auto at = table.find(glyph);
+        if (at == table.end()) return std::nullopt;
+        out += at->second;
+    }
+    return out;
+}
 
 std::string unicode_math(const std::string& tex) {
     Reader reader{tex};

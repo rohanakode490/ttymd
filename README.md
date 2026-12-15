@@ -4,7 +4,7 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 
 - **Follows your window.** Text re-wraps to the terminal width when you resize it. There is no fixed width.
 - **Images inline.** PNG, JPG, GIF, BMP, WebP, TIFF, SVG and AVIF, drawn where they appear in the text and scrolling with it. In terminals that speak the Kitty graphics protocol they are real pixels; elsewhere they are coloured blocks.
-- **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures. Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
+- **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures where the terminal can show images, and drawn as 2D text everywhere else (stacked fractions, roots, sums with limits, matrices, `cases`). Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
 - **Mermaid diagrams** are drawn when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed, and shown as code otherwise.
 - **Copy buttons.** Every code block has a `[ copy ]` button, and `c` copies the first block on screen. You get the code only, never the box around it.
 - **Plain headings.** No `#` characters, just styling.
@@ -60,8 +60,8 @@ Image paths are relative to the Markdown file. Only local files are shown; `http
 |---|---|---|
 | Kitty | real pixels (tested) | full |
 | Ghostty | real pixels (same protocol; **not tested yet**) | full |
-| Other terminals (GNOME Terminal, Alacritty, WezTerm, iTerm2, ...) | images as coloured blocks; `$$` math as symbols; diagrams as code | full |
-| Not a terminal | `[image: alt]` and math as symbols | plain text |
+| Other terminals (GNOME Terminal, Alacritty, WezTerm, iTerm2, ...) | images as coloured blocks; `$$` math as 2D text; diagrams as code | full |
+| Not a terminal | `[image: alt]`; `$$` math as 2D text | plain text |
 
 ### tmux
 
@@ -93,6 +93,7 @@ This lets programs in a pane send instructions straight to your terminal. That i
 ## Known limits
 
 - Inline `$...$` math is symbols, not a picture: a drawn fraction does not fit in a one-line-high row. Unusual LaTeX appears as written.
+- In terminals without images, `$$` math is drawn as 2D text only when it can be drawn exactly and fits the window. A formula that is too wide, too tall, or uses a construct the drawing does not know (a tall angle bracket, an unknown environment) falls back to one line of symbols. Tall braces need an odd number of rows.
 - Block-character images are recognisable, not sharp. For that reason, formulas in a terminal without the Kitty protocol are shown as symbols.
 - GIF and WebP animation shows the first frame. Images inside table cells, and remote images, show their alt text.
 - Mermaid output comes from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.

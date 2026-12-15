@@ -68,7 +68,8 @@ else()
 endif()
 
 # entity.c: MD4C's table of named HTML entities.
-add_library(markdown src/markdown.cpp src/unicode_math.cpp ${md4c_SOURCE_DIR}/src/entity.c)
+add_library(markdown src/markdown.cpp src/unicode_math.cpp src/math_layout.cpp
+  ${md4c_SOURCE_DIR}/src/entity.c)
 target_include_directories(markdown PUBLIC src)
 target_include_directories(markdown SYSTEM PRIVATE ${md4c_SOURCE_DIR}/src)
 target_link_libraries(markdown PUBLIC render PRIVATE md4c ftxui::screen)
@@ -89,7 +90,7 @@ add_library(diagram src/diagram.cpp)
 target_link_libraries(diagram PUBLIC render PRIVATE images)
 
 add_executable(mdshow src/main.cpp)
-target_link_libraries(mdshow terminal images formula)
+target_link_libraries(mdshow terminal images formula markdown)
 
 add_executable(ttymd src/preview_main.cpp)
 target_compile_definitions(ttymd PRIVATE TTYMD_VERSION="${PROJECT_VERSION}")
@@ -114,6 +115,11 @@ add_test(NAME formula COMMAND test_formula)
 add_executable(test_markdown tests/test_markdown.cpp)
 target_link_libraries(test_markdown markdown ftxui::screen)
 add_test(NAME markdown COMMAND test_markdown)
+
+add_executable(test_math_layout tests/test_math_layout.cpp)
+target_link_libraries(test_math_layout markdown ftxui::screen)
+add_test(NAME math_layout COMMAND test_math_layout)
+set_tests_properties(math_layout PROPERTIES TIMEOUT 20)
 
 add_executable(test_images tests/test_images.cpp)
 target_link_libraries(test_images images)

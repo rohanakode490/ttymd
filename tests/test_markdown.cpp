@@ -200,6 +200,27 @@ int main() {
     expect("a\n\n$$\n\\alpha^2\n$$", "a\n\n  α²\n");
     expect("```math\nx \\le y\n```", "  x ≤ y\n");
 
+    // the text mdshow prints: control characters (C0, DEL, C1) gone, invalid UTF-8 replaced
+    assert(clean_for_display("a\x1b[2Jb\xc2\x9b" "c\x7f") == "a[2Jbc");
+    assert(clean_for_display("a\xffz") == "a\xef\xbf\xbd" "z");
+
+    // without pictures, display math is drawn in 2D where it can be, in one line where it cannot
+    expect("$$\n\\frac{a}{b}\n$$", "   a\n  ───\n   b\n");
+    expect("a\n\n```math\nx = \\frac{a+b}{2}\n```",
+           "a\n\n       a + b\n  x = ───────\n         2\n");
+    expect("$$\n\\alpha^2\n$$", "  α²\n");  // one row stays one line
+    expect("| a |\n|---|\n| $$\\frac{a}{b}$$ |", plain("| a |\n|---|\n| a/b |"));  // table cells too
+    {
+        // too wide to draw: the one-line form, wrapped, and nothing wider than the window
+        const std::string got = plain("$$\n\\frac{abcdef}{g}\n$$", 8);
+        assert(got.find("─") == std::string::npos);
+        for (std::size_t start = 0; start < got.size();) {
+            const std::size_t end = got.find('\n', start);
+            assert(ftxui::string_width(got.substr(start, end - start)) <= 8);
+            start = end + 1;
+        }
+    }
+
     const auto math = [](const char* tex, const char* want) {
         const std::string got = unicode_math(tex);
         if (got != want) {
@@ -220,6 +241,13 @@ int main() {
     math("\\nosuch{x}", "\\nosuch x");
     for (const char* bad : {"\\frac{", "}}}", "^", "_", "\\", "\\sqrt", "\\begin{"}) unicode_math(bad);
     unicode_math(std::string(100000, '{'));
+
+    // the tables are shared with the 2D layout
+    assert(math_symbol("alpha") == "α" && math_symbol("le") == "≤" && !math_symbol("nosuch"));
+    assert(math_script("2", true) == "²" && math_script("i=1", false) == "ᵢ₌₁");
+    assert(!math_script("x", true) && !math_script("∞", true) && !math_script("xy", false));
+    assert(math_symbol("bigcup") == "⋃" && math_symbol("bigcap") == "⋂");
+    assert(math_symbol("sup") == "sup" && math_symbol("inf") == "inf");
 
     expect("x &amp; y &lt;z&gt; &#65;", "x & y <z> A\n");
     expect("<!-- hidden -->\n\n<p>kept</p>", "kept\n");
