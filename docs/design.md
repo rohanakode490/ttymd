@@ -1,6 +1,8 @@
 # Terminal Markdown preview with images and math: design
 
-Status: proposed, not approved. Name `mdpreview` is a placeholder. Research date: 2026-12-14.
+Status: historical. This was written on 2026-12-14, before the code existed, and parts of it
+(milestones, timings, the Windows and macOS plans) are still goals rather than facts. The
+[README](../README.md) describes what exists today; where they disagree, the code wins.
 
 ## 1. Intent
 
@@ -144,7 +146,7 @@ this, so re-check before building a plugin.
 
 ## 11. What happens to `img`
 
-It stays as a working prototype. Later its job becomes `mdpreview photo.png`.
+It stays as a working prototype. Later its job becomes `ttymd photo.png`.
 
 ## Open decisions (yours)
 

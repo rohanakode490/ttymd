@@ -1,0 +1,111 @@
+# ttymd
+
+Read Markdown in your terminal, with images, math, diagrams and copy buttons for code.
+
+- **Follows your window.** Text re-wraps to the terminal width when you resize it. There is no fixed width.
+- **Images inline.** PNG, JPG, GIF, BMP, WebP, TIFF, SVG and AVIF, drawn where they appear in the text and scrolling with it. In terminals that speak the Kitty graphics protocol they are real pixels; elsewhere they are coloured blocks.
+- **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures. Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
+- **Mermaid diagrams** are drawn when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed, and shown as code otherwise.
+- **Copy buttons.** Every code block has a `[ copy ]` button, and `c` copies the first block on screen. You get the code only, never the box around it.
+- **Plain headings.** No `#` characters, just styling.
+- **Safe on untrusted files.** Control characters are stripped, nothing is fetched from the network, and no document can run a command. See [SECURITY.md](SECURITY.md).
+
+> **Status: early, 0.1.** Built and tested on Linux (Ubuntu 24.04) and seen working in Kitty inside tmux. macOS and Windows have not been tried; see [Platforms](#platforms).
+
+## Quick start
+
+```sh
+# Ubuntu / Debian build dependencies
+sudo apt install build-essential cmake git pkg-config \
+    libcairo2-dev libpango1.0-dev libfontconfig-dev libwebp-dev libtiff-dev
+sudo apt install libavif-dev        # optional: AVIF images
+
+git clone <this repository> ttymd && cd ttymd
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local
+cmake --build build -j
+ctest --test-dir build              # optional: run the tests
+cmake --install build               # needs ~/.local/bin on your PATH
+
+ttymd sample/README.md
+```
+
+The first configure downloads its dependencies (FTXUI, MD4C, MicroTeX, lunasvg, stb) from GitHub at pinned versions, so it needs network access. Choose the install prefix when you configure, not when you install: the math font location is built into the program.
+
+For diagrams (optional): `cargo install mermaid-rs-renderer --locked`.
+
+## Using it
+
+```
+ttymd [--light] FILE.md
+```
+
+| Key | Action |
+|---|---|
+| `j` / `k`, arrows, mouse wheel | scroll |
+| `space` / `b` | page down / up |
+| `g` / `G` | top / bottom |
+| `c` | copy the first code block on screen (or click its `[ copy ]`) |
+| `r` | reload the file and its images |
+| `q` | quit |
+
+`--light` is for a light terminal background: formulas and diagrams are drawn with dark ink instead of light ink. `--version` and `--help` do what you expect.
+
+When its output is not a terminal (a pipe, a file), `ttymd` prints plain text wrapped at 80 columns with no escape codes.
+
+Image paths are relative to the Markdown file. Only local files are shown; `http(s)://` images, such as README badges, appear as `[image: alt text]`.
+
+## What you see in which terminal
+
+| Terminal | Images, `$$` math, diagrams | Everything else |
+|---|---|---|
+| Kitty | real pixels (tested) | full |
+| Ghostty | real pixels (same protocol; **not tested yet**) | full |
+| Other terminals (GNOME Terminal, Alacritty, WezTerm, iTerm2, ...) | images as coloured blocks; `$$` math as symbols; diagrams as code | full |
+| Not a terminal | `[image: alt]` and math as symbols | plain text |
+
+### tmux
+
+Real pixels inside tmux need passthrough enabled:
+
+```sh
+tmux set -g allow-passthrough on          # until tmux restarts
+# or put `set -g allow-passthrough on` in ~/.tmux.conf
+```
+
+This lets programs in a pane send instructions straight to your terminal. That is what makes images possible, and it also means any text printed in that pane can do the same, for example a hostile file you `cat`. If you prefer, enable it for one pane only with `tmux set -p allow-passthrough on`. Without it, images fall back to blocks.
+
+## Neovim
+
+`cmake --install` also installs a small plugin to `<prefix>/share/nvim/site`, which Neovim already searches for `~/.local` and `/usr/local`. For another prefix, add `vim.opt.runtimepath:append("<prefix>/share/nvim/site")`.
+
+- `:Ttymd` or `<leader>mp` in a Markdown buffer saves the file and opens it in `ttymd`: in a tmux split when Neovim runs inside tmux (so images and math work), otherwise in a Neovim terminal split (blocks only).
+- `vim.g.ttymd_args = { "--light" }` passes options, `vim.g.ttymd_cmd` changes the program, and `vim.g.ttymd_no_maps = 1` skips the key mapping. Map your own key to `<Plug>(Ttymd)`.
+- Press `r` in the preview after saving to pick up your edits.
+
+## Platforms
+
+| Platform | State |
+|---|---|
+| Linux | Built and tested on Ubuntu 24.04. |
+| macOS | **Untested.** The code is POSIX and the dependencies exist on Homebrew (`cairo pango fontconfig webp libtiff libavif`), so it may build with little change. Reports and fixes welcome. |
+| Windows | **Not supported yet.** Formula and diagram rendering run in a child process using `fork`, which needs a Windows equivalent. |
+
+## Known limits
+
+- Inline `$...$` math is symbols, not a picture: a drawn fraction does not fit in a one-line-high row. Unusual LaTeX appears as written.
+- Block-character images are recognisable, not sharp. For that reason, formulas in a terminal without the Kitty protocol are shown as symbols.
+- GIF and WebP animation shows the first frame. Images inside table cells, and remote images, show their alt text.
+- Mermaid output comes from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.
+- There is no search yet.
+
+## More
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and how to add a feature
+- [SECURITY.md](SECURITY.md): what the program defends against, and how to report a problem
+- [THIRD_PARTY.md](THIRD_PARTY.md): libraries and licences
+- [docs/design.md](docs/design.md): the original design notes, written before the code; where the two disagree, the code wins
+- [sample/README.md](sample/README.md): a document that exercises every feature, for trying it out
+
+## License
+
+MIT. See [LICENSE](LICENSE).
