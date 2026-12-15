@@ -9,6 +9,7 @@
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include "images.hpp"
 #include "terminal.hpp"
 #include "viewer.hpp"
 
@@ -20,8 +21,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string error;
-    const Picture picture = load_picture(argv[1], error);
-    if (!picture.rgba) {
+    const Bitmap picture = load_image(argv[1], error);
+    if (!error.empty()) {
         std::fprintf(stderr, "mdscroll: cannot read %s: %s\n", argv[1], error.c_str());
         return 1;
     }
@@ -30,7 +31,7 @@ int main(int argc, char** argv) {
         std::fputs("mdscroll: needs a terminal\n", stderr);
         return 1;
     }
-    const Image image{picture.rgba.get(), picture.width, picture.height};
+    const Image image{picture.rgba.data(), picture.width, picture.height};
     std::random_device random;
     const std::uint32_t id = random() % 0xFFFFFF + 1;
     // the image id is a 24-bit colour, so it must not be rounded to a palette

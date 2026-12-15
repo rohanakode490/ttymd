@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct Image {
     const std::uint8_t* rgba;  // width * height * 4 bytes
@@ -10,6 +11,14 @@ struct Image {
 struct Size {
     int cols, rows;
 };
+
+struct Bitmap {
+    std::vector<std::uint8_t> rgba;  // straight alpha
+    int width = 0, height = 0;       // 0 x 0 when there is no picture
+};
+
+// A smaller copy, so large pictures are not sent to the terminal at full size.
+Bitmap shrink(const Image& image, int width, int height);
 
 // Terminal cells for an image: natural size, shrunk to fit, aspect ratio kept.
 Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows);

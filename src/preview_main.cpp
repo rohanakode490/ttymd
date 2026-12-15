@@ -5,17 +5,24 @@
 #include <algorithm>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <random>
 #include <string>
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 
+#include "images.hpp"
 #include "markdown.hpp"
 #include "terminal.hpp"
+#include "viewer.hpp"
 
 using namespace ftxui;
 
@@ -41,10 +48,100 @@ struct CopyButton {
     const std::string* code;
 };
 
-Element line_element(const Line& line, std::deque<CopyButton>& buttons) {
+// The document's pictures: loaded once, and sent to Kitty when first seen at a size.
+class Pictures {
+public:
+    Pictures(std::filesystem::path folder, const TermInfo& term, ScreenInteractive& screen)
+        : folder_(std::move(folder)), term_(term), screen_(screen), next_(std::random_device{}()) {}
+
+    // Cells for the image, or {0, 0} to show its alt text instead.
+    Size size(const std::string& src, int max_cols, int width_px) {
+        const Bitmap& bitmap = load(src);
+        if (bitmap.width == 0) return {0, 0};
+        int w = bitmap.width, h = bitmap.height;
+        if (width_px > 0) {
+            h = std::max<long long>(1, static_cast<long long>(h) * width_px / w);
+            w = width_px;
+        }
+        return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows);
+    }
+
+    // One row of a picture that size() accepted.
+    Element row(const std::string& src, Size size, int row) {
+        const Bitmap& bitmap = load(src);
+        const Image image{bitmap.rgba.data(), bitmap.width, bitmap.height};
+        std::uint32_t id = 0;
+        if (term_.kitty) {
+            auto [at, is_new] = sent_.try_emplace({src, size.cols, size.rows}, 0);
+            if (is_new) {
+                at->second = next_++ % 0xFFFFFF + 1;
+                send(image, size, at->second);
+            }
+            id = at->second;
+        }
+        return image_element(image, size, term_.kitty, id, row, 1);
+    }
+
+    // Frees everything held by the terminal. Sizes change when the window does.
+    void forget() {
+        for (const auto& [key, id] : sent_) std::cout << kitty_delete(id, term_.tmux);
+        std::cout << std::flush;
+        sent_.clear();
+    }
+
+private:
+    const Bitmap& load(const std::string& src) {
+        const auto [at, is_new] = loaded_.try_emplace(src);
+        // Local files only. A document must not make the viewer go on the network.
+        if (is_new && src.find("://") == std::string::npos && src.rfind("data:", 0) != 0) {
+            std::string error;
+            at->second = load_image((folder_ / unescape(src)).string(), error);
+        }
+        return at->second;
+    }
+
+    static std::string unescape(const std::string& url) {  // "my%20pic.png"
+        std::string out;
+        for (std::size_t i = 0; i < url.size(); ++i) {
+            if (url[i] == '%' && i + 2 < url.size() && std::isxdigit((unsigned char)url[i + 1]) &&
+                std::isxdigit((unsigned char)url[i + 2])) {
+                out += static_cast<char>(std::stoi(url.substr(i + 1, 2), nullptr, 16));
+                i += 2;
+            } else {
+                out += url[i];
+            }
+        }
+        return out;
+    }
+
+    void send(const Image& image, Size size, std::uint32_t id) {
+        // no more pixels than the cells can show
+        Bitmap small = shrink(image, size.cols * term_.cell_w, size.rows * term_.cell_h);
+        // after drawing, and on the alternate screen, where Kitty keeps its own images
+        screen_.Post([this, small = std::move(small), size, id] {
+            std::cout << kitty_transmit({small.rgba.data(), small.width, small.height}, size, id,
+                                        term_.tmux)
+                      << std::flush;
+        });
+    }
+
+    std::filesystem::path folder_;
+    const TermInfo& term_;
+    ScreenInteractive& screen_;
+    std::uint32_t next_;
+    std::map<std::string, Bitmap> loaded_;
+    std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
+};
+
+Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures& pictures) {
     if (line.empty()) return text("");  // an empty row still takes a row
     Elements parts;
     for (const Span& s : line) {
+        if (!s.image.empty()) {
+            const Size size{static_cast<int>(s.text.size()), s.image_rows};
+            parts.push_back(pictures.row(s.image, size, s.image_row));
+            continue;
+        }
         Element e = span_element(s);
         if (!s.copy.empty()) {
             buttons.push_back({{}, &s.copy});  // a deque never moves what reflect() points at
@@ -76,7 +173,14 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    const TermInfo term = detect_terminal();
+    // image ids travel as 24-bit colours, so they must not be rounded to a palette
+    if (term.kitty) ftxui::Terminal::SetColorSupport(ftxui::Terminal::Color::TrueColor);
     auto screen = ScreenInteractive::Fullscreen();
+    Pictures pictures(std::filesystem::path(argv[1]).parent_path(), term, screen);
+    const auto sizer = [&](const std::string& src, int max_cols, int width_px) {
+        return pictures.size(src, max_cols, width_px);
+    };
     std::vector<Line> lines;
     int width = 0, offset = 0;
     std::deque<CopyButton> buttons;
@@ -93,7 +197,8 @@ int main(int argc, char** argv) {
         if (screen.dimx() != width) {
             const std::size_t before = lines.size();
             width = std::max(1, screen.dimx());
-            lines = layout_markdown(source, width);
+            pictures.forget();
+            lines = layout_markdown(source, width, sizer);
             // stay at roughly the same place in the document
             if (before) offset = static_cast<int>(offset * lines.size() / before);
         }
@@ -103,7 +208,7 @@ int main(int argc, char** argv) {
         Elements visible;
         buttons.clear();
         for (int i = offset; i < std::min(total, offset + height); ++i) {
-            visible.push_back(line_element(lines[i], buttons));
+            visible.push_back(line_element(lines[i], buttons, pictures));
         }
         const int percent = last ? offset * 100 / last : 100;
         const std::string help = "j/k scroll  space page  c copy  q quit";
@@ -144,6 +249,7 @@ int main(int argc, char** argv) {
             return true;
         }
         if (event == Event::Character('q')) {
+            pictures.forget();
             screen.ExitLoopClosure()();
             return true;
         }

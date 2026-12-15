@@ -1,6 +1,9 @@
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
+
+#include "render.hpp"
 
 enum Style : unsigned {
     kBold = 1,
@@ -18,8 +21,16 @@ struct Span {
     unsigned style = 0;
     std::string url;   // set for links
     std::string copy;  // set for a copy button: the text it copies
+    // set for one row of an image: its source; `text` is then blanks as wide as the picture
+    std::string image;
+    int image_row = 0, image_rows = 0;
 };
 using Line = std::vector<Span>;
 
-// Markdown as screen lines wrapped to `width` cells.
-std::vector<Line> layout_markdown(const std::string& source, int width);
+// How many cells to give the image `src`, at most `max_cols` wide. `width_px` is the width the
+// document asked for, or 0. {0, 0} means it cannot be shown, and its alt text is used.
+using ImageSizer = std::function<Size(const std::string& src, int max_cols, int width_px)>;
+
+// Markdown as screen lines wrapped to `width` cells. Without a sizer images show as alt text.
+std::vector<Line> layout_markdown(const std::string& source, int width,
+                                  const ImageSizer& images = {});

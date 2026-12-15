@@ -11,19 +11,20 @@ Color to_colour(const Rgb& c) { return Color::RGB(c.r, c.g, c.b); }
 
 class ImageNode : public Node {
 public:
-    ImageNode(const Image& image, Size size, bool kitty, std::uint32_t id)
-        : image_(image), size_(size), kitty_(kitty), id_(id) {}
+    ImageNode(const Image& image, Size size, bool kitty, std::uint32_t id, int first, int rows)
+        : image_(image), size_(size), kitty_(kitty), id_(id), first_(first), rows_(rows) {}
 
     void ComputeRequirement() override {
         requirement_.min_x = size_.cols;
-        requirement_.min_y = size_.rows;
+        requirement_.min_y = rows_;
     }
 
     // Cells outside the visible area are dropped by the screen's stencil.
     void Render(Screen& screen) override {
-        for (int row = 0; row < size_.rows; ++row) {
+        for (int line = 0; line < rows_; ++line) {
+            const int row = first_ + line;  // row of the picture
             for (int col = 0; col < size_.cols; ++col) {
-                const int x = box_.x_min + col, y = box_.y_min + row;
+                const int x = box_.x_min + col, y = box_.y_min + line;
                 if (x > box_.x_max || y > box_.y_max) continue;
                 auto& cell = screen.CellAt(x, y);
                 if (kitty_) {
@@ -50,12 +51,15 @@ private:
     Size size_;
     bool kitty_;
     std::uint32_t id_;
+    int first_, rows_;
 };
 
 }  // namespace
 
-Element image_element(const Image& image, Size size, bool kitty, std::uint32_t id) {
-    return std::make_shared<ImageNode>(image, size, kitty, id);
+Element image_element(const Image& image, Size size, bool kitty, std::uint32_t id,
+                      int first_row, int rows) {
+    return std::make_shared<ImageNode>(image, size, kitty, id, first_row,
+                                       rows < 0 ? size.rows - first_row : rows);
 }
 
 Element scrolled(Element body, int offset, int height) {

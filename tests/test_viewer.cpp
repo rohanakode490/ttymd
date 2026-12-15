@@ -39,5 +39,10 @@ int main() {
 
     assert(draw(0, false).CellAt(0, 2).character == "\xE2\x96\x80");
 
+    // a single row of an image, as a document line shows it
+    auto one = Screen::Create(Dimension::Fixed(20), Dimension::Fixed(1));
+    Render(one, image_element(image, size, true, 0x010203, 3, 1));
+    assert(one.CellAt(0, 0).character == kitty_cell(3, true));
+
     std::puts("PASS");
 }

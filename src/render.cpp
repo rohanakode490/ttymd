@@ -131,6 +131,35 @@ std::string kitty_delete(std::uint32_t id, bool tmux) {
     return out;
 }
 
+Bitmap shrink(const Image& img, int width, int height) {
+    Bitmap out;
+    out.width = std::clamp(width, 1, img.width);
+    out.height = std::clamp(height, 1, img.height);
+    out.rgba.reserve(static_cast<std::size_t>(out.width) * out.height * 4);
+    for (int y = 0; y < out.height; ++y) {
+        const int y0 = static_cast<long>(y) * img.height / out.height;
+        const int y1 = static_cast<long>(y + 1) * img.height / out.height;
+        for (int x = 0; x < out.width; ++x) {
+            const int x0 = static_cast<long>(x) * img.width / out.width;
+            const int x1 = static_cast<long>(x + 1) * img.width / out.width;
+            long r = 0, g = 0, b = 0, a = 0;
+            for (int py = y0; py < y1; ++py) {
+                for (int px = x0; px < x1; ++px) {
+                    const std::uint8_t* p =
+                        img.rgba + (static_cast<std::size_t>(py) * img.width + px) * 4;
+                    r += p[0] * p[3];
+                    g += p[1] * p[3];
+                    b += p[2] * p[3];
+                    a += p[3];
+                }
+            }
+            for (const long c : {r, g, b}) out.rgba.push_back(a ? c / a : 0);
+            out.rgba.push_back(a / (static_cast<long>(x1 - x0) * (y1 - y0)));
+        }
+    }
+    return out;
+}
+
 BlockCell block_cell(const Image& img, Size size, int col, int row) {
     return {sample(img, col, row * 2, size.cols, size.rows * 2),
             sample(img, col, row * 2 + 1, size.cols, size.rows * 2)};

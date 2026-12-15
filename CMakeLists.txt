@@ -27,7 +27,13 @@ FetchContent_Declare(md4c
   GIT_REPOSITORY https://github.com/mity/md4c
   GIT_TAG 7fc1815a5eeba2af7d6120a76202bf59f3b6e6e4  # v0.6.0
   EXCLUDE_FROM_ALL)
-FetchContent_MakeAvailable(stb ftxui microtex md4c)
+set(LUNASVG_BUILD_EXAMPLES OFF)
+FetchContent_Declare(lunasvg
+  GIT_REPOSITORY https://github.com/sammycage/lunasvg
+  GIT_TAG 83c58df8103dc7dca423dfd824992af94d49bed6  # v3.5.0
+  PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no_svg_file_links.cmake
+  EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(stb ftxui microtex md4c lunasvg)
 
 find_package(Fontconfig REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -38,13 +44,28 @@ target_include_directories(render PUBLIC src)
 
 add_library(terminal src/terminal.cpp)
 target_link_libraries(terminal PUBLIC render)
-target_include_directories(terminal SYSTEM PRIVATE ${stb_SOURCE_DIR})
+
+pkg_check_modules(IMAGE_LIBS REQUIRED IMPORTED_TARGET libwebp libwebpdemux libtiff-4)
+# AVIF is optional until libavif's headers are installed (Ubuntu: libavif-dev).
+find_path(AVIF_INCLUDE_DIR avif/avif.h)
+find_library(AVIF_LIBRARY NAMES avif libavif.so.16)
+
+add_library(images src/images.cpp)
+target_link_libraries(images PUBLIC render PRIVATE lunasvg::lunasvg PkgConfig::IMAGE_LIBS)
+target_include_directories(images SYSTEM PRIVATE ${stb_SOURCE_DIR})
+if(AVIF_INCLUDE_DIR AND AVIF_LIBRARY)
+  target_compile_definitions(images PUBLIC HAVE_AVIF)
+  target_include_directories(images SYSTEM PRIVATE ${AVIF_INCLUDE_DIR})
+  target_link_libraries(images PRIVATE ${AVIF_LIBRARY})
+else()
+  message(WARNING "libavif headers not found: AVIF images will not be shown")
+endif()
 
 # entity.c: MD4C's table of named HTML entities.
 add_library(markdown src/markdown.cpp ${md4c_SOURCE_DIR}/src/entity.c)
 target_include_directories(markdown PUBLIC src)
 target_include_directories(markdown SYSTEM PRIVATE ${md4c_SOURCE_DIR}/src)
-target_link_libraries(markdown PRIVATE md4c ftxui::screen)
+target_link_libraries(markdown PUBLIC render PRIVATE md4c ftxui::screen)
 
 add_library(viewer src/viewer.cpp)
 target_link_libraries(viewer PUBLIC render ftxui::dom ftxui::screen)
@@ -59,13 +80,13 @@ target_compile_definitions(formula PRIVATE
   MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math")
 
 add_executable(mdshow src/main.cpp)
-target_link_libraries(mdshow terminal formula)
+target_link_libraries(mdshow terminal images formula)
 
 add_executable(mdpreview src/preview_main.cpp)
-target_link_libraries(mdpreview markdown terminal ftxui::component ftxui::dom ftxui::screen)
+target_link_libraries(mdpreview markdown terminal images viewer ftxui::component ftxui::dom ftxui::screen)
 
 add_executable(mdscroll src/scroll_main.cpp)
-target_link_libraries(mdscroll terminal viewer ftxui::component)
+target_link_libraries(mdscroll terminal images viewer ftxui::component)
 
 enable_testing()
 add_executable(test_render tests/test_render.cpp)
@@ -83,3 +104,8 @@ add_test(NAME formula COMMAND test_formula)
 add_executable(test_markdown tests/test_markdown.cpp)
 target_link_libraries(test_markdown markdown ftxui::screen)
 add_test(NAME markdown COMMAND test_markdown)
+
+add_executable(test_images tests/test_images.cpp)
+target_link_libraries(test_images images)
+target_compile_definitions(test_images PRIVATE SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample/images")
+add_test(NAME images COMMAND test_images)

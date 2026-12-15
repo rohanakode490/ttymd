@@ -8,10 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 
-#define STBI_MAX_DIMENSIONS 10000
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
-
 #include "render.hpp"
 
 namespace {
@@ -56,13 +52,6 @@ TermInfo detect_terminal() {
         t.kitty = false;
     }
     return t;
-}
-
-Picture load_picture(const char* path, std::string& error) {
-    Picture p{{nullptr, stbi_image_free}, 0, 0};
-    p.rgba.reset(stbi_load(path, &p.width, &p.height, nullptr, 4));
-    if (!p.rgba) error = stbi_failure_reason();
-    return p;
 }
 
 bool copy_to_clipboard(const std::string& text) {

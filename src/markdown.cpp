@@ -75,9 +75,33 @@ std::string decode_entity(const std::string& e) {  // e is "&...;"
     return out;
 }
 
-// Raw HTML: keep the words, name the images, drop tags and comments.
-std::string strip_html(const std::string& html) {
-    std::string out;
+// The value of attribute `name` in the tag text, or "".
+std::string html_attribute(const std::string& tag, const std::string& name) {
+    for (auto at = tag.find(name); at != std::string::npos; at = tag.find(name, at + 1)) {
+        if (at == 0 || !std::isspace(static_cast<unsigned char>(tag[at - 1]))) continue;
+        auto i = at + name.size();
+        if (i >= tag.size() || tag[i] != '=') continue;
+        ++i;
+        if (i >= tag.size()) return "";
+        const bool quoted = tag[i] == '"' || tag[i] == '\'';
+        const auto end = quoted ? tag.find(tag[i], i + 1) : tag.find_first_of(" \t\n/", i);
+        if (quoted) ++i;
+        return tag.substr(i, end == std::string::npos ? end : end - i);
+    }
+    return "";
+}
+
+// Raw HTML as the words before an image, then that image; the last piece has no image.
+struct Piece {
+    std::string words;
+    bool image = false;
+    std::string src, alt;
+    int width_px = 0;
+};
+
+// Keeps the words, picks out the images, drops other tags and comments.
+std::vector<Piece> read_html(const std::string& html) {
+    std::vector<Piece> out(1);
     for (std::size_t i = 0; i < html.size();) {
         if (html.compare(i, 4, "<!--") == 0) {
             const auto end = html.find("-->", i + 4);
@@ -89,17 +113,22 @@ std::string strip_html(const std::string& html) {
                           html[i + 1] == '/' || html[i + 1] == '!');
         const auto end = tag ? html.find('>', i) : std::string::npos;
         if (end == std::string::npos) {
-            out += html[i++];
+            out.back().words += html[i++];
             continue;
         }
         const std::string body = html.substr(i, end - i);
         if (body.rfind("<img", 0) == 0) {
-            const auto alt = body.find("alt=\"");
-            const auto close = alt == std::string::npos ? alt : body.find('"', alt + 5);
-            out += "[image: " +
-                   (close == std::string::npos ? "" : body.substr(alt + 5, close - alt - 5)) + "]";
+            Piece& piece = out.back();
+            piece.image = true;
+            piece.src = html_attribute(body, "src");
+            piece.alt = html_attribute(body, "alt");
+            const std::string width = html_attribute(body, "width");
+            if (width.find('%') == std::string::npos) {
+                piece.width_px = std::clamp<long>(std::strtol(width.c_str(), nullptr, 10), 0, 10000);
+            }
+            out.emplace_back();
         } else if (body.rfind("<br", 0) == 0) {
-            out += '\n';
+            out.back().words += '\n';
         }
         i = end + 1;
     }
@@ -199,6 +228,10 @@ struct Layout {
     bool in_code = false, in_html = false, in_math = false, gap_wanted = false;
     std::string raw;   // code block, HTML block or formula being collected
     std::string lang;  // of the code block being collected
+    ImageSizer images;
+    std::string src, alt;  // of the Markdown image being read
+    int in_image = 0;
+    bool in_table = false;
 
     unsigned style() const {
         return block_style | (bold ? kBold : 0) | (italic ? kItalic : 0) |
@@ -238,7 +271,7 @@ struct Layout {
     void emit(const Line& content) {
         Line line = prefix();
         for (const Span& s : content) {
-            if (s.copy.empty()) {
+            if (s.copy.empty() && s.image.empty()) {
                 add(line, s.text, s.style, s.url);
             } else {
                 line.push_back(s);
@@ -259,6 +292,10 @@ struct Layout {
     }
 
     void flush() {
+        const bool blank = std::all_of(text.begin(), text.end(), [](const Span& s) {
+            return s.text.find_first_not_of(" \n\t") == std::string::npos;
+        });
+        if (blank) text.clear();  // nothing but space around an image
         if (text.empty()) return;
         gap();
         for (const Line& line : wrap(text, room())) emit(line);
@@ -291,6 +328,45 @@ struct Layout {
         const std::size_t end = raw.find_last_not_of(' ') + 1;  // 0 when all spaces
         tabs = std::min(tabs, (raw.size() - end) / 4);
         raw.replace(raw.size() - tabs * 4, tabs * 4, tabs, '\t');
+    }
+
+    // A drawable image takes rows of its own; anything else is named in the text.
+    void image(const std::string& source_name, const std::string& words, int width_px) {
+        const std::string name = clean(source_name);
+        const Size size = images && !in_table && !name.empty() ? images(name, room(), width_px)
+                                                               : Size{0, 0};
+        if (size.cols <= 0 || size.rows <= 0) {
+            ++dim;
+            say("[image: " + words + "]");
+            --dim;
+            return;
+        }
+        flush();
+        gap();
+        for (int row = 0; row < size.rows; ++row) {
+            Span span{std::string(size.cols, ' '), 0, "", ""};
+            span.image = name;
+            span.image_row = row;
+            span.image_rows = size.rows;
+            emit({span});
+        }
+        gap_wanted = true;
+    }
+
+    void html(const std::string& source_html, bool block) {
+        for (Piece& piece : read_html(source_html)) {
+            std::string words = piece.words;
+            if (block) {  // line breaks in the source are only spacing
+                const auto first = words.find_first_not_of(" \n\t");
+                words = first == std::string::npos
+                            ? ""
+                            : words.substr(first, words.find_last_not_of(" \n\t") - first + 1);
+                std::replace(words.begin(), words.end(), '\n', ' ');
+            }
+            say(words);
+            if (piece.image) image(piece.src, piece.alt, piece.width_px);
+        }
+        if (block) flush();
     }
 
     void code_block() {
@@ -442,6 +518,7 @@ int enter_block(MD_BLOCKTYPE type, void* detail, void* user) {
             break;
         case MD_BLOCK_TABLE:
             l.flush();
+            l.in_table = true;
             l.table.clear();
             l.header_rows = 0;
             break;
@@ -494,20 +571,14 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
             l.in_code = false;
             l.gap_wanted = true;
             break;
-        case MD_BLOCK_HTML: {
+        case MD_BLOCK_HTML:
             l.in_html = false;
-            std::string words = strip_html(l.raw);
-            const auto first = words.find_first_not_of(" \n\t");
-            if (first == std::string::npos) break;
-            words = words.substr(first, words.find_last_not_of(" \n\t") - first + 1);
-            std::replace(words.begin(), words.end(), '\n', ' ');
-            l.say(words);
-            l.flush();
+            l.html(l.raw, true);
             break;
-        }
         case MD_BLOCK_TABLE:
             l.gap();
             l.table_block();
+            l.in_table = false;
             l.gap_wanted = true;
             break;
         case MD_BLOCK_THEAD:
@@ -543,8 +614,10 @@ int enter_span(MD_SPANTYPE type, void* detail, void* user) {
             break;
         }
         case MD_SPAN_IMG:
-            ++l.dim;
-            l.say("[image: ");
+            if (!l.in_image++) {
+                l.src = attribute(static_cast<MD_SPAN_IMG_DETAIL*>(detail)->src);
+                l.alt.clear();
+            }
             break;
         case MD_SPAN_LATEXMATH:
         case MD_SPAN_LATEXMATH_DISPLAY:
@@ -569,11 +642,15 @@ int leave_span(MD_SPANTYPE type, void*, void* user) {
         case MD_SPAN_CODE: --l.code; break;
         case MD_SPAN_A: l.urls.pop_back(); break;
         case MD_SPAN_IMG:
-            l.say("]");
-            --l.dim;
+            if (!--l.in_image) l.image(l.src, l.alt, 0);
             break;
         case MD_SPAN_LATEXMATH:
         case MD_SPAN_LATEXMATH_DISPLAY: {
+            if (l.in_image) {
+                l.alt += "$" + l.raw + "$";
+                l.in_math = false;
+                break;
+            }
             // not typeset yet: show the source, on one line
             std::replace(l.raw.begin(), l.raw.end(), '\n', ' ');
             const std::string mark = type == MD_SPAN_LATEXMATH ? "$" : "$$";
@@ -594,6 +671,9 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
         l.raw += s;
     } else if (l.in_math) {
         l.raw += type == MD_TEXT_SOFTBR || type == MD_TEXT_BR ? " " : s;
+    } else if (l.in_image) {
+        l.alt += type == MD_TEXT_SOFTBR || type == MD_TEXT_BR ? " "
+                 : type == MD_TEXT_ENTITY ? decode_entity(s) : s;
     } else if (type == MD_TEXT_SOFTBR) {
         l.say(" ");
     } else if (type == MD_TEXT_BR) {
@@ -601,7 +681,7 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
     } else if (type == MD_TEXT_ENTITY) {
         l.say(decode_entity(s));
     } else if (type == MD_TEXT_HTML) {
-        l.say(strip_html(s));
+        l.html(s, false);
     } else if (type == MD_TEXT_NULLCHAR) {
         l.say("\xEF\xBF\xBD");
     } else {
@@ -612,8 +692,10 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
 
 }  // namespace
 
-std::vector<Line> layout_markdown(const std::string& source, int width) {
+std::vector<Line> layout_markdown(const std::string& source, int width,
+                                  const ImageSizer& images) {
     Layout layout;
+    layout.images = images;
     layout.width = std::max(1, width);
     layout.source = source.data();
     layout.source_size = source.size();

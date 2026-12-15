@@ -4,6 +4,7 @@
 #include <random>
 
 #include "formula.hpp"
+#include "images.hpp"
 #include "render.hpp"
 #include "terminal.hpp"
 
@@ -15,17 +16,14 @@ int main(int argc, char** argv) {
     }
     const TermInfo term = detect_terminal();
     std::string error;
-    Picture picture{{nullptr, nullptr}, 0, 0};
-    Bitmap formula;
-    Image image{};
+    Bitmap bitmap;
     if (math) {
         // shortcut: white ink for dark terminals; ask the terminal for its colours in the viewer.
-        formula = render_formula(argv[2], term.cell_h * 1.1f, 0xffffff, error);
-        image = {formula.rgba.data(), formula.width, formula.height};
+        bitmap = render_formula(argv[2], term.cell_h * 1.1f, 0xffffff, error);
     } else {
-        picture = load_picture(argv[1], error);
-        image = {picture.rgba.get(), picture.width, picture.height};
+        bitmap = load_image(argv[1], error);
     }
+    const Image image{bitmap.rgba.data(), bitmap.width, bitmap.height};
     if (!error.empty()) {
         std::fprintf(stderr, "mdshow: cannot %s %s: %s\n", math ? "typeset" : "read",
                      argv[argc - 1], error.c_str());

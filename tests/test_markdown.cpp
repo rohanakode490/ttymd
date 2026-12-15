@@ -1,4 +1,5 @@
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <iostream>
@@ -42,7 +43,53 @@ static std::vector<std::string> buttons(const std::string& md, int width = 40) {
     return out;
 }
 
+// "ok.png" can be shown as 4 x 2 cells (or `px` / 10 columns wide); anything else cannot
+static Size fake_sizer(const std::string& src, int max_cols, int px) {
+    if (src != "ok.png") return {0, 0};
+    return {std::min(max_cols, px ? px / 10 : 4), 2};
+}
+
+static std::string with_images(const std::string& md, int width = 40) {
+    std::string out;
+    for (const Line& line : layout_markdown(md, width, fake_sizer)) {
+        for (const Span& s : line) {
+            out += s.image.empty()
+                       ? s.text
+                       : "<" + std::to_string(s.image_row) + "/" + std::to_string(s.image_rows) +
+                             ":" + std::to_string(s.text.size()) + ">";
+        }
+        out += '\n';
+    }
+    return out;
+}
+
+static void expect_images(const std::string& md, const std::string& want, int width = 40) {
+    const std::string got = with_images(md, width);
+    if (got != want) {
+        std::cerr << "input:\n" << md << "\nwant:\n" << want << "\ngot:\n" << got << "\n";
+        assert(false);
+    }
+}
+
 int main() {
+    // a picture takes its own rows, one span per row
+    expect_images("![x](ok.png)", "<0/2:4>\n<1/2:4>\n");
+    expect_images("a ![x](ok.png) b", "a\n\n<0/2:4>\n<1/2:4>\n\nb\n");
+    expect_images("## T\n\n![x](ok.png)\n![x](ok.png)",
+                  "T\n\n<0/2:4>\n<1/2:4>\n\n<0/2:4>\n<1/2:4>\n");
+    expect_images("- ![x](ok.png)", "• <0/2:4>\n  <1/2:4>\n");
+    expect_images("> ![x](ok.png)", "│ <0/2:2>\n│ <1/2:2>\n", 4);  // room inside the quote
+    expect_images("[![x](ok.png)](https://e.com)", "<0/2:4>\n<1/2:4>\n");
+    expect_images("<img src=\"ok.png\" width=\"100\">", "<0/2:10>\n<1/2:10>\n");
+    expect_images("<p align=\"center\">\n<img src='ok.png'>\ncaption\n</p>",
+                  "<0/2:4>\n<1/2:4>\n\ncaption\n");
+
+    // what cannot be drawn keeps its alt text
+    expect_images("![gone](no.png)", "[image: gone]\n");
+    expect_images("| a |\n|---|\n| ![in table](ok.png) |",
+                  "a\n─────────────────\n[image: in table]\n");
+    expect_images("![**bold** $x$](no.png)", "[image: bold $x$]\n");
+
     // headings lose their marks and keep a level
     expect("# Title\n\n## Sub\n\ntext", "Title\n\nSub\n\ntext\n");
     assert(style_of("# Title", "Title") & kHeading1);
