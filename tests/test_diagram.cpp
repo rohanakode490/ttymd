@@ -16,26 +16,35 @@ static void fake_mmdr(const fs::path& dir, const std::string& body) {
 }
 
 int main() {
-    const fs::path dir = fs::temp_directory_path() / "mdpreview-test-mmdr";
+    const fs::path dir = fs::temp_directory_path() / "ttymd-test-mmdr";
     fs::create_directories(dir);
     setenv("PATH", (dir.string() + ":/bin:/usr/bin").c_str(), 1);
     std::string error;
 
     // arguments arrive as mmdr documents them: -i IN -o OUT -e png
-    fake_mmdr(dir, "[ \"$1 $3 $5 $6\" = \"-i -o -e png\" ] && grep -q 'A-->B' \"$2\" && cp '" +
-                       std::string(SAMPLE_DIR) + "/photo.png' \"$4\"");
-    const Bitmap b = render_diagram("graph LR\n  A-->B", error);
+    // the theme follows the terminal: dark ink for light backgrounds is a different preset
+    const auto wants = [&](const std::string& theme) {
+        fake_mmdr(dir, "[ \"$1 $3 $5 $6 $7 $8\" = \"-i -o -e png -t " + theme +
+                           "\" ] && grep -q 'A-->B' \"$2\" && cp '" + std::string(SAMPLE_DIR) +
+                           "/photo.png' \"$4\"");
+    };
+    wants("dark");
+    const Bitmap b = render_diagram("graph LR\n  A-->B", true, error);
     assert(error.empty() && b.width == 480 && b.height == 200);
+    wants("default");
+    assert(render_diagram("graph LR\n  A-->B", false, error).width == 480 && error.empty());
+    wants("dark");
+    assert(render_diagram("graph LR\n  A-->B", false, error).width == 0);  // wrong theme asked
 
     fake_mmdr(dir, "echo noise; exit 1");
-    assert(render_diagram("nonsense", error).width == 0 && !error.empty());
+    assert(render_diagram("nonsense", true, error).width == 0 && !error.empty());
 
     fake_mmdr(dir, "exec sleep 60");  // a hang is cut off
-    assert(render_diagram("graph LR", error).width == 0 && !error.empty());
+    assert(render_diagram("graph LR", true, error).width == 0 && !error.empty());
 
     fs::remove(dir / "mmdr");
     setenv("PATH", dir.c_str(), 1);
-    assert(render_diagram("graph LR", error).width == 0 && error == "mmdr is not installed");
+    assert(render_diagram("graph LR", true, error).width == 0 && error == "mmdr is not installed");
 
     fs::remove_all(dir);
     std::puts("PASS");

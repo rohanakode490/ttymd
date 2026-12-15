@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.28)
-project(mdpreview C CXX)
+project(ttymd VERSION 0.1.0 LANGUAGES C CXX)
+include(GNUInstallDirs)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +18,8 @@ FetchContent_Declare(stb
   GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
 FetchContent_Declare(ftxui
   GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI
-  GIT_TAG f921fad208912747c17d129a8ef75ec7624b6eec)  # v7.0.3
+  GIT_TAG f921fad208912747c17d129a8ef75ec7624b6eec  # v7.0.3
+  EXCLUDE_FROM_ALL)
 # MicroTeX, openmath branch: we use its core and compile its Cairo backend ourselves.
 set(CAIRO ON)
 set(BUILD_STATIC ON)
@@ -75,9 +81,9 @@ target_include_directories(formula PUBLIC src)
 target_include_directories(formula SYSTEM PRIVATE
   ${microtex_SOURCE_DIR}/lib ${microtex_SOURCE_DIR}/platform/cairo)
 target_link_libraries(formula PRIVATE microtex PkgConfig::CAIRO_LIBS Fontconfig::Fontconfig)
-# shortcut: the math font is read from the build tree; embed or install it before a release.
 target_compile_definitions(formula PRIVATE
-  MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math")
+  MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math"
+  MATH_FONT_INSTALL_DIR="${CMAKE_INSTALL_FULL_DATADIR}/ttymd/fonts")
 
 add_library(diagram src/diagram.cpp)
 target_link_libraries(diagram PUBLIC render PRIVATE images)
@@ -85,8 +91,9 @@ target_link_libraries(diagram PUBLIC render PRIVATE images)
 add_executable(mdshow src/main.cpp)
 target_link_libraries(mdshow terminal images formula)
 
-add_executable(mdpreview src/preview_main.cpp)
-target_link_libraries(mdpreview markdown terminal images viewer formula diagram ftxui::component ftxui::dom ftxui::screen)
+add_executable(ttymd src/preview_main.cpp)
+target_compile_definitions(ttymd PRIVATE TTYMD_VERSION="${PROJECT_VERSION}")
+target_link_libraries(ttymd markdown terminal images viewer formula diagram ftxui::component ftxui::dom ftxui::screen)
 
 add_executable(mdscroll src/scroll_main.cpp)
 target_link_libraries(mdscroll terminal images viewer ftxui::component)
@@ -117,3 +124,12 @@ add_executable(test_diagram tests/test_diagram.cpp)
 target_link_libraries(test_diagram diagram)
 target_compile_definitions(test_diagram PRIVATE SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample/images")
 add_test(NAME diagram COMMAND test_diagram)
+
+# The font path is fixed at configure time, so choose the prefix then:
+#   cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local && cmake --build build && cmake --install build
+install(TARGETS ttymd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${microtex_SOURCE_DIR}/res/lm-math/latinmodern-math.clm2
+              ${microtex_SOURCE_DIR}/res/lm-math/latinmodern-math.otf
+              ${microtex_SOURCE_DIR}/res/lm-math/README
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/ttymd/fonts)
+install(DIRECTORY plugin ftplugin DESTINATION ${CMAKE_INSTALL_DATADIR}/nvim/site)

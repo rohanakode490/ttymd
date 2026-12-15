@@ -36,7 +36,7 @@ int main() {
     const auto* pink = &svg.rgba[(100 * 480 + 90) * 4];
     assert(pink[0] == 0xf3 && pink[1] == 0x8b && pink[2] == 0xa8);
 
-    const fs::path dir = fs::temp_directory_path() / "mdpreview-test-images";
+    const fs::path dir = fs::temp_directory_path() / "ttymd-test-images";
     fs::create_directories(dir);
     const auto fails = [&](const fs::path& path) {
         error.clear();

@@ -47,7 +47,7 @@ TermInfo detect_terminal() {
     if (t.tmux) term = output_of("tmux display -p '#{client_termname}'");
     t.kitty = term == "xterm-kitty" || term == "xterm-ghostty";
     if (t.kitty && t.tmux && output_of("tmux show -Apv allow-passthrough") == "off") {
-        std::fputs("mdpreview: tmux is blocking images; run: tmux set -g allow-passthrough on\n",
+        std::fputs("ttymd: tmux is blocking images; run: tmux set -g allow-passthrough on\n",
                    stderr);
         t.kitty = false;
     }

@@ -21,7 +21,7 @@ constexpr unsigned kSeconds = 5;
 constexpr int kNotFound = 127;
 
 // Runs mmdr without a shell, silently and with a time limit. Returns its exit status.
-int run_mmdr(const std::string& input, const std::string& output) {
+int run_mmdr(const std::string& input, const std::string& output, bool dark) {
     const pid_t child = fork();
     if (child < 0) return 1;
     if (child == 0) {
@@ -29,8 +29,8 @@ int run_mmdr(const std::string& input, const std::string& output) {
         for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) dup2(null, fd);
         signal(SIGALRM, SIG_DFL);
         alarm(kSeconds);  // still counts after exec
-        execlp("mmdr", "mmdr", "-i", input.c_str(), "-o", output.c_str(), "-e", "png",
-               static_cast<char*>(nullptr));
+        execlp("mmdr", "mmdr", "-i", input.c_str(), "-o", output.c_str(), "-e", "png", "-t",
+               dark ? "dark" : "default", static_cast<char*>(nullptr));
         _exit(kNotFound);
     }
     int status = 0;
@@ -42,14 +42,14 @@ int run_mmdr(const std::string& input, const std::string& output) {
 
 }  // namespace
 
-Bitmap render_diagram(const std::string& mermaid, std::string& error) {
+Bitmap render_diagram(const std::string& mermaid, bool dark, std::string& error) {
     error.clear();
     if (mermaid.size() > 100'000) {
         error = "diagram too long";
         return {};
     }
     // a private folder of our own: nobody else can plant or swap the files
-    std::string folder = (fs::temp_directory_path() / "mdpreview-XXXXXX").string();
+    std::string folder = (fs::temp_directory_path() / "ttymd-XXXXXX").string();
     if (!mkdtemp(folder.data())) {
         error = "cannot create a temporary folder";
         return {};
@@ -58,7 +58,7 @@ Bitmap render_diagram(const std::string& mermaid, std::string& error) {
     Bitmap out;
     if (!(std::ofstream(input, std::ios::binary) << mermaid)) {
         error = "cannot write the diagram";
-    } else if (const int status = run_mmdr(input, output); status != 0) {
+    } else if (const int status = run_mmdr(input, output, dark); status != 0) {
         error = status == kNotFound ? "mmdr is not installed" : "mmdr could not draw the diagram";
     } else {
         out = load_image(output, error);

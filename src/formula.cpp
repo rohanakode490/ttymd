@@ -12,19 +12,32 @@
 #include <memory>
 
 #include "graphic_cairo.h"
+#include <filesystem>
+#include <string>
+
 #include "microtex.h"
 
 namespace {
 
 constexpr int kMaxSide = 4000;  // a document must not make us allocate without bound
 
+// The installed copy first, then the one in the build tree, so both a `cmake --install` and a
+// plain build folder work.
+std::string font_dir() {
+    for (const char* dir : {MATH_FONT_INSTALL_DIR, MATH_FONT_DIR}) {
+        if (std::filesystem::exists(std::string(dir) + "/latinmodern-math.otf")) return dir;
+    }
+    return MATH_FONT_DIR;
+}
+
 void start_microtex() {
     static const bool started = [] {
         microtex::PlatformFactory::registerFactory(
             "cairo", std::make_unique<microtex::PlatformFactory_cairo>());
         microtex::PlatformFactory::activate("cairo");
-        const microtex::FontSrcFile font{MATH_FONT_DIR "/latinmodern-math.clm2",
-                                         MATH_FONT_DIR "/latinmodern-math.otf"};
+        const std::string dir = font_dir();
+        const microtex::FontSrcFile font{dir + "/latinmodern-math.clm2",
+                                         dir + "/latinmodern-math.otf"};
         microtex::MicroTeX::init(font);
         return true;
     }();

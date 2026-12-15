@@ -1,4 +1,4 @@
-// mdpreview: read a Markdown file in the terminal.
+// ttymd: read a Markdown file in the terminal.
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -29,6 +29,11 @@
 using namespace ftxui;
 
 namespace {
+
+constexpr const char* kUsage =
+    "usage: ttymd [--light] FILE.md   (also --version, --help)\n"
+    "  --light  for a light terminal background (dark formulas and diagrams)\n"
+    "keys: j/k scroll, space/b page, g/G top/end, c copy code, r reload, q quit";
 
 constexpr int kMargin = 4;  // columns left free on each side
 
@@ -83,6 +88,9 @@ public:
         return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows);
     }
 
+    // Light ink for a dark terminal (the usual one), dark ink for a light one.
+    bool dark = true;
+
     // Why a diagram was left as code, for the status line.
     const std::string& problem() const { return problem_; }
 
@@ -124,8 +132,8 @@ private:
             // a document full of formulas that never finish must not freeze the viewer
             if (timeouts_ < 3) {
                 std::string error;
-                // shortcut: white ink for dark terminals; ask the terminal for its colours later.
-                at->second = render_formula(src.substr(1), term_.cell_h * 1.1f, 0xffffff, error);
+                at->second = render_formula(src.substr(1), term_.cell_h * 1.1f,
+                                            dark ? 0xffffff : 0x000000, error);
                 if (error == "formula took too long") ++timeouts_;
             }
             return at->second;
@@ -133,7 +141,7 @@ private:
         if (is_new && !src.empty() && src[0] == kDiagram) {
             if (timeouts_ < 3) {
                 std::string error;
-                at->second = render_diagram(src.substr(1), error);
+                at->second = render_diagram(src.substr(1), dark, error);
                 if (!error.empty()) {
                     problem_ = error;
                     ++timeouts_;  // stop trying after a few failures
@@ -211,13 +219,35 @@ Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::fputs("usage: mdpreview FILE.md\n", stderr);
+    bool light = false;
+    const char* file = nullptr;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--light") {
+            light = true;
+        } else if (arg == "--version") {
+            std::puts("ttymd " TTYMD_VERSION);
+            return 0;
+        } else if (arg == "-h" || arg == "--help") {
+            std::puts(kUsage);
+            return 0;
+        } else if (arg.size() > 1 && arg[0] == '-') {
+            std::fprintf(stderr, "ttymd: unknown option %s\n%s\n", arg.c_str(), kUsage);
+            return 2;
+        } else if (file) {
+            std::fprintf(stderr, "%s\n", kUsage);
+            return 2;
+        } else {
+            file = argv[i];
+        }
+    }
+    if (!file) {
+        std::fprintf(stderr, "%s\n", kUsage);
         return 2;
     }
     std::string source;
-    if (!read_file(argv[1], source)) {
-        std::fprintf(stderr, "mdpreview: cannot read %s\n", argv[1]);
+    if (!read_file(file, source)) {
+        std::fprintf(stderr, "ttymd: cannot read %s\n", file);
         return 1;
     }
     if (!isatty(STDOUT_FILENO)) {  // piped: plain text, no escape codes
@@ -232,7 +262,8 @@ int main(int argc, char** argv) {
     // image ids travel as 24-bit colours, so they must not be rounded to a palette
     if (term.kitty) ftxui::Terminal::SetColorSupport(ftxui::Terminal::Color::TrueColor);
     auto screen = ScreenInteractive::Fullscreen();
-    Pictures pictures(std::filesystem::path(argv[1]).parent_path(), term, screen);
+    Pictures pictures(std::filesystem::path(file).parent_path(), term, screen);
+    pictures.dark = !light;
     const auto sizer = [&](const std::string& src, int max_cols, int width_px) {
         return pictures.size(src, max_cols, width_px);
     };
@@ -310,7 +341,7 @@ int main(int argc, char** argv) {
             return true;
         }
         if (event == Event::Character('r')) {
-            if (read_file(argv[1], source)) {
+            if (read_file(file, source)) {
                 pictures.reload();
                 stale = true;
                 status = "reloaded";
