@@ -3,12 +3,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -30,8 +32,10 @@ using namespace ftxui;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: ttymd [--light] FILE.md   (also --version, --help)\n"
+    "usage: ttymd [--light] [--theme NAME] FILE.md   (also --version, --help)\n"
     "  --light  for a light terminal background (dark formulas and diagrams)\n"
+    "  --theme  terminal (default: your terminal's colours), catppuccin-mocha,\n"
+    "           catppuccin-latte or gruvbox-dark\n"
     "keys: j/k scroll, space/b page, g/G top/end, c copy code, r reload, q quit";
 
 constexpr int kMargin = 4;  // columns left free on each side
@@ -44,17 +48,65 @@ constexpr std::chrono::seconds kRenderTime{15};  // for all the pictures of one 
 // The signal that ended the viewer, if one did.
 volatile std::sig_atomic_t ended_by = 0;
 
-// Palette colours, so the terminal's theme decides the actual shades.
-Element span_element(const Span& s) {
+// What each part of a document is drawn in. Themes colour text only.
+struct Theme {
+    Color heading1, heading2, link, code, quote, bullet, task, table_head, admonition;
+    Color keyword, string, comment, number;
+};
+
+Color rgb(std::uint32_t c) { return Color::RGB(c >> 16, (c >> 8) & 255, c & 255); }
+
+// Built once the terminal's colour support is known: FTXUI rounds RGB colours to it.
+std::optional<Theme> theme_named(const std::string& name) {
+    const auto fixed = [](const std::array<std::uint32_t, 13>& c) {
+        return Theme{rgb(c[0]), rgb(c[1]), rgb(c[2]), rgb(c[3]),  rgb(c[4]),  rgb(c[5]), rgb(c[6]),
+                     rgb(c[7]), rgb(c[8]), rgb(c[9]), rgb(c[10]), rgb(c[11]), rgb(c[12])};
+    };
+    if (name == "terminal") {  // palette colours, so the terminal's theme decides the shades
+        return Theme{Color::MagentaLight, Color::CyanLight,  Color::BlueLight,
+                     Color::YellowLight,  Color::Green,      Color::Cyan,
+                     Color::GreenLight,   Color::Cyan,       Color::YellowLight,
+                     Color::MagentaLight, Color::GreenLight, Color::Default,
+                     Color::RedLight};
+    }
+    if (name == "catppuccin-mocha") {
+        return fixed({0xcba6f7, 0x74c7ec, 0x89b4fa, 0xfab387, 0xa6e3a1, 0x94e2d5, 0xa6e3a1,
+                      0xb4befe, 0xf9e2af, 0xcba6f7, 0xa6e3a1, 0x9399b2, 0xfab387});
+    }
+    if (name == "catppuccin-latte") {
+        return fixed({0x8839ef, 0x209fb5, 0x1e66f5, 0xfe640b, 0x40a02b, 0x179299, 0x40a02b,
+                      0x7287fd, 0xdf8e1d, 0x8839ef, 0x40a02b, 0x7c7f93, 0xfe640b});
+    }
+    if (name == "gruvbox-dark") {
+        return fixed({0xfe8019, 0x8ec07c, 0x83a598, 0xfe8019, 0x8ec07c, 0x83a598, 0xb8bb26,
+                      0xfabd2f, 0xfabd2f, 0xfb4934, 0xb8bb26, 0x928374, 0xd3869b});
+    }
+    return std::nullopt;
+}
+
+Element span_element(const Span& s, const Theme& theme) {
     Element e = text(s.text);
-    if (s.style & kHeading1) e = e | bold | underlined | color(Color::MagentaLight);
-    if (s.style & kHeading2) e = e | bold | color(Color::CyanLight);
-    if (s.style & kBold) e = e | bold;
+    if (s.style & kHeading1) e = e | bold | underlined;
+    if (s.style & (kHeading2 | kBold)) e = e | bold;
     if (s.style & kItalic) e = e | italic;
     if (s.style & kStrike) e = e | strikethrough;
-    if (s.style & kCode) e = e | color(Color::YellowLight);
-    if (s.style & kDim) e = e | dim;
-    if (s.style & kLink) e = e | underlined | color(Color::BlueLight) | hyperlink(s.url);
+    // the terminal theme has no grey that is safe everywhere: comments are dimmed instead
+    if (s.style & kDim || (s.style & kComment && theme.comment == Color(Color::Default))) {
+        e = e | dim;
+    }
+    if (s.style & kLink) e = e | underlined | hyperlink(s.url);
+    // one colour: the most specific thing this is
+    const std::pair<unsigned, const Color*> colours[] = {
+        {kLink, &theme.link},          {kCode, &theme.code},
+        {kKeyword, &theme.keyword},    {kString, &theme.string},
+        {kComment, &theme.comment},    {kNumber, &theme.number},
+        {kAdmonition, &theme.admonition}, {kTask, &theme.task},
+        {kBullet, &theme.bullet},      {kQuote, &theme.quote},
+        {kTableHead, &theme.table_head}, {kHeading1, &theme.heading1},
+        {kHeading2, &theme.heading2}};
+    for (const auto& [bit, colour] : colours) {
+        if (s.style & bit) return e | color(*colour);
+    }
     return e;
 }
 
@@ -217,7 +269,8 @@ private:
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
 };
 
-Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures& pictures) {
+Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures& pictures,
+                     const Theme& theme) {
     if (line.empty()) return text("");  // an empty row still takes a row
     Elements parts;
     for (const Span& s : line) {
@@ -226,7 +279,7 @@ Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures
             parts.push_back(pictures.row(s.image, size, s.image_row));
             continue;
         }
-        Element e = span_element(s);
+        Element e = span_element(s, theme);
         if (!s.copy.empty()) {
             buttons.push_back({{}, &s.copy});  // a deque never moves what reflect() points at
             e = e | reflect(buttons.back().box);
@@ -240,11 +293,19 @@ Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures
 
 int main(int argc, char** argv) {
     bool light = false;
+    std::string theme_name = "terminal";
     const char* file = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--light") {
             light = true;
+        } else if (arg == "--theme") {
+            theme_name = i + 1 < argc ? argv[++i] : "";
+            if (!theme_named(theme_name)) {
+                std::fprintf(stderr, "ttymd: unknown theme \"%s\"\n%s\n",
+                             clean_for_display(theme_name).c_str(), kUsage);
+                return 2;
+            }
         } else if (arg == "--version") {
             std::puts("ttymd " TTYMD_VERSION);
             return 0;
@@ -282,9 +343,10 @@ int main(int argc, char** argv) {
     const TermInfo term = detect_terminal();
     // image ids travel as 24-bit colours, so they must not be rounded to a palette
     if (term.kitty) ftxui::Terminal::SetColorSupport(ftxui::Terminal::Color::TrueColor);
+    const Theme theme = *theme_named(theme_name);
     auto screen = ScreenInteractive::Fullscreen();
     Pictures pictures(std::filesystem::path(file).parent_path(), term, screen);
-    pictures.dark = !light;
+    pictures.dark = !light && theme_name != "catppuccin-latte";
     const auto sizer = [&](const std::string& src, int max_cols, int width_px) {
         return pictures.size(src, max_cols, width_px);
     };
@@ -321,7 +383,7 @@ int main(int argc, char** argv) {
         buttons.clear();
         for (int i = offset; i < std::min(total, offset + height); ++i) {
             visible.push_back(hbox({text(std::string(kMargin, ' ')),
-                                    line_element(lines[i], buttons, pictures)}));
+                                    line_element(lines[i], buttons, pictures, theme)}));
         }
         const int percent = last ? offset * 100 / last : 100;
         const std::string help = "j/k scroll  space page  c copy  r reload  q quit";

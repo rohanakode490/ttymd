@@ -14,6 +14,16 @@ enum Style : unsigned {
     kDim = 32,
     kHeading1 = 64,
     kHeading2 = 128,
+    kQuote = 256,
+    kBullet = 512,
+    kTask = 1024,
+    kTableHead = 2048,
+    kAdmonition = 4096,
+    // parts of highlighted code
+    kKeyword = 8192,
+    kString = 16384,
+    kComment = 32768,
+    kNumber = 65536,
 };
 
 struct Span {

@@ -82,7 +82,7 @@ else()
 endif()
 
 # entity.c: MD4C's table of named HTML entities.
-add_library(markdown src/markdown.cpp src/unicode_math.cpp src/math_layout.cpp
+add_library(markdown src/markdown.cpp src/unicode_math.cpp src/math_layout.cpp src/highlight.cpp
   ${md4c_SOURCE_DIR}/src/entity.c)
 target_include_directories(markdown PUBLIC src)
 target_include_directories(markdown SYSTEM PRIVATE ${md4c_SOURCE_DIR}/src)
@@ -131,6 +131,11 @@ add_test(NAME formula COMMAND test_formula)
 add_executable(test_markdown tests/test_markdown.cpp)
 target_link_libraries(test_markdown markdown ftxui::screen)
 add_test(NAME markdown COMMAND test_markdown)
+
+add_executable(test_highlight tests/test_highlight.cpp)
+target_link_libraries(test_highlight markdown)
+add_test(NAME highlight COMMAND test_highlight)
+set_tests_properties(highlight PROPERTIES TIMEOUT 30)
 
 add_executable(test_math_layout tests/test_math_layout.cpp)
 target_link_libraries(test_math_layout markdown ftxui::screen)

@@ -20,7 +20,7 @@ sudo apt install build-essential cmake git pkg-config \
     libcairo2-dev libpango1.0-dev libfontconfig-dev libwebp-dev libtiff-dev
 sudo apt install libavif-dev        # optional: AVIF images
 
-git clone <this repository> ttymd && cd ttymd
+git clone https://github.com/rohanakode490/ttymd.git && cd ttymd
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local
 cmake --build build -j
 ctest --test-dir build              # optional: run the tests
@@ -36,8 +36,12 @@ For diagrams (optional): `cargo install mermaid-rs-renderer --locked`.
 ## Using it
 
 ```
-ttymd [--light] FILE.md
+ttymd [--light] [--theme NAME] FILE.md
 ```
+
+Colours come from your terminal's own palette. `--theme` picks a built-in set instead: `catppuccin-mocha`, `catppuccin-latte` or `gruvbox-dark` (these need a truecolor terminal to look exact; they colour text only, not the background). In Neovim: `vim.g.ttymd_args = { "--theme", "gruvbox-dark" }`.
+
+Code blocks are highlighted for Python, JavaScript, TypeScript, C, C++, shell, Go, Rust, Lua, JSON and YAML, up to 512 KB of code per document; the rest shows in one colour.
 
 | Key | Action |
 |---|---|
