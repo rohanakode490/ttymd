@@ -14,17 +14,18 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 
 ## Quick start
 
+On Ubuntu or Debian (`libavif-dev` is optional, for AVIF images). `ttymd` installs to `~/.local/bin`, which needs to be on your `PATH`.
+
 ```sh
-# Ubuntu / Debian build dependencies
 sudo apt install build-essential cmake git pkg-config \
     libcairo2-dev libpango1.0-dev libfontconfig-dev libwebp-dev libtiff-dev
-sudo apt install libavif-dev        # optional: AVIF images
+sudo apt install libavif-dev
 
 git clone https://github.com/rohanakode490/ttymd.git && cd ttymd
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local
 cmake --build build -j
-ctest --test-dir build              # optional: run the tests
-cmake --install build               # needs ~/.local/bin on your PATH
+ctest --test-dir build
+cmake --install build
 
 ttymd sample/README.md
 ```
@@ -72,9 +73,10 @@ Image paths are relative to the Markdown file. Only local files are shown; `http
 Real pixels inside tmux need passthrough enabled:
 
 ```sh
-tmux set -g allow-passthrough on          # until tmux restarts
-# or put `set -g allow-passthrough on` in ~/.tmux.conf
+tmux set -g allow-passthrough on
 ```
+
+That lasts until tmux restarts. To keep it, put `set -g allow-passthrough on` in `~/.tmux.conf`.
 
 This lets programs in a pane send instructions straight to your terminal. That is what makes images possible, and it also means any text printed in that pane can do the same, for example a hostile file you `cat`. If you prefer, enable it for one pane only with `tmux set -p allow-passthrough on`. Without it, images fall back to blocks.
 
