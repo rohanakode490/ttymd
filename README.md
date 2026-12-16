@@ -10,7 +10,7 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 - **Plain headings.** No `#` characters, just styling.
 - **Safe on untrusted files.** Control characters are stripped, nothing is fetched from the network, and no document can run a command. See [SECURITY.md](SECURITY.md).
 
-> **Status: early, 0.1.** Built and tested on Linux (Ubuntu 24.04) and seen working in Kitty inside tmux. macOS and Windows have not been tried; see [Platforms](#platforms).
+> **Status: early, 0.1.** Built and tested on Linux (Ubuntu 24.04) and seen working in Kitty inside tmux. On macOS it builds and passes its tests, but has not been tried in a real terminal there. Windows is not supported; see [Platforms](#platforms).
 
 ## Quick start
 
@@ -91,7 +91,7 @@ This lets programs in a pane send instructions straight to your terminal. That i
 | Platform | State |
 |---|---|
 | Linux | Built and tested on Ubuntu 24.04. |
-| macOS | **Untested.** The code is POSIX and the dependencies exist on Homebrew (`cairo pango fontconfig webp libtiff libavif`), so it may build with little change. Reports and fixes welcome. |
+| macOS | Builds and passes its tests in CI. **Not yet tried in a real terminal**, so reports are welcome. Install the dependencies with `brew install cmake pkgconf cairo pango fontconfig webp libtiff libavif`. Child processes have no memory limit here, so a hostile SVG can use a lot of memory until its time limit. |
 | Windows | **Not supported yet.** Formula and diagram rendering run in a child process using `fork`, which needs a Windows equivalent. |
 
 ## Known limits

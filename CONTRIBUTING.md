@@ -79,7 +79,7 @@ If your change adds an input path, include a hostile-input test in the same pull
 
 ## Good places to start
 
-- **macOS:** build it, fix what breaks, and report back. This is the single most useful contribution right now.
+- **macOS:** CI builds and tests it, but nobody has used it in a real terminal there. Try it, fix what breaks, and report back. This is the single most useful contribution right now.
 - **Windows:** a replacement for the `fork`-based child process in `formula.cpp` and `diagram.cpp`.
 - **Ghostty and other terminals:** check the Kitty-protocol path and tell us what you see; iTerm2 and Sixel output are not implemented yet.
 - Remote images (with an explicit opt-in), animated GIF and WebP, images inside table cells.
