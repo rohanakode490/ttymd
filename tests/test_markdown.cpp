@@ -396,6 +396,57 @@ int main() {
         assert(peak_below(1500));
     }
 
+    // each part of a document can be told apart, so a theme can colour it
+    assert(style_of("> q", "│") & kQuote);
+    assert(style_of("- a", "•") & kBullet);
+    assert(style_of("1. a", "1.") & kBullet);
+    assert(style_of("- [x] a", "✓") & kTask);
+    assert(style_of("|head|\n|-|\n|cell|", "head") & kTableHead);
+    assert(!(style_of("|head|\n|-|\n|cell|", "cell") & kTableHead));
+    assert(style_of("> [!WARNING]\n> x", "WARNING") & kAdmonition);
+
+    // code is coloured by its parts
+    {
+        const std::string md = "```py\ndef f(): # hi\n```\n";
+        assert(style_of(md, "def") == kKeyword);
+        assert(style_of(md, "# hi") == kComment);
+        assert(style_of(md, " f(): ") == 0);
+        assert(style_of("```nope\ndef\n```\n", "def") == kCode);
+        assert(style_of("```sh\necho 'a' 2\n```\n", "'a'") == kString);
+        assert(style_of("```sh\necho 'a' 2\n```\n", "2") == kNumber);
+    }
+
+    // colouring changes neither what is shown nor what is copied
+    {
+        const std::string body = "\tif x:  # \xE6\x97\xA5\xE6\x9C\xAC\n"
+                                 "s = '\xCC\x81 a long string that has to wrap around' 12\n";
+        for (const int width : {80, 20, 9}) {
+            const std::string with = plain("```py\n" + body + "```\n", width);
+            const std::string without = plain("```\n" + body + "```\n", width);
+            assert(with.substr(with.find('\n')) == without.substr(without.find('\n')));
+        }
+        assert(buttons("```py\n" + body + "```\n") == buttons("```\n" + body + "```\n"));
+    }
+
+    // highlighting a large block must not push it over the layout cap, nor do many blocks
+    {
+        std::string line;
+        for (int i = 0; i < 60; ++i) line += "1 ";
+        std::string one = "```py\n", many;
+        for (int i = 0; i < 40000; ++i) one += line + "\n";
+        for (int i = 0; i < 20; ++i) {
+            many += "```py\n";
+            for (int k = 0; k < 2000; ++k) many += line + "\n";
+            many += "```\n";
+        }
+        for (const std::string& md : {one + "```\n", many}) {
+            const auto lines = layout_markdown(md, 130);
+            assert(lines.size() > 40000);
+            assert(lines.back().front().text.find("cut off") == std::string::npos);
+            assert(!buttons(md, 130).empty());
+        }
+    }
+
     // inline math must not take quadratic time: the ctest timeout is the assertion
     {
         std::string math = "$";

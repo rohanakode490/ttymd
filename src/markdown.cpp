@@ -1,4 +1,5 @@
 #include "markdown.hpp"
+#include "highlight.hpp"
 #include "math_layout.hpp"
 #include "unicode_math.hpp"
 
@@ -165,6 +166,8 @@ int width_of(const Line& line) {
 
 // A short document must not make a layout that fills memory (a table of empty rows can).
 constexpr std::size_t kMaxLayoutBytes = std::size_t{256} << 20;
+// Every coloured word is a span of its own: highlight this much code per document, no more.
+constexpr std::size_t kMaxHighlighted = std::size_t{512} << 10;
 constexpr std::size_t kMaxCodeLine = std::size_t{1} << 20;  // characters, tabs expanded
 
 // roughly what a line holds
@@ -235,6 +238,7 @@ std::vector<Line> wrap(const Line& spans, int width, std::size_t limit) {
 
 struct Prefix {
     std::string first, rest;
+    unsigned style = kDim;
     bool used = false;
 };
 
@@ -253,6 +257,7 @@ struct Layout {
     std::size_t bytes = 0;  // roughly what `lines` holds
     Line text;  // inline text of the block being read
     std::size_t text_bytes = 0;  // roughly what `text` holds
+    std::size_t highlight_left = kMaxHighlighted;
     std::vector<Prefix> prefixes;
     std::vector<bool> tight;   // one per open list
     std::vector<int> numbers;  // next item number per open list, 0 for bullets
@@ -294,7 +299,7 @@ struct Layout {
             const int w = ftxui::string_width(s);
             if (used + w > width / 2) break;
             p.used = true;
-            add(line, s, kDim, "");
+            add(line, s, p.style, "");
             used += w;
         }
         return line;
@@ -501,17 +506,26 @@ struct Layout {
         const std::size_t header = lines.size();
         code_header(body, boxed);
         bool cut = false;
-        std::string row;
+        // highlighted by language; an unknown one stays one colour
+        std::vector<Token> tokens;
+        if (body.size() <= highlight_left) {
+            tokens = highlight(body, lang);
+            if (!tokens.empty()) highlight_left -= body.size();
+        }
+        const auto style_of = [](Token t) -> unsigned {
+            constexpr unsigned kStyles[] = {0, kKeyword, kString, kComment, kNumber};
+            return kStyles[static_cast<int>(t)];
+        };
+        Line row;
         int used = 0;
         const auto put = [&] {
+            Line content{boxed ? Span{"│ ", kDim, ""} : Span{"  ", 0, ""}};
+            for (const Span& s : row) add(content, s.text, s.style, s.url);
             if (boxed) {
-                emit({{"│ ", kDim, ""},
-                      {row, kCode, ""},
-                      {std::string(inner - used, ' '), 0, ""},
-                      {" │", kDim, ""}});
-            } else {
-                emit({{"  " + row, kCode, ""}});
+                add(content, std::string(std::max(0, inner - used), ' '), 0, "");
+                add(content, " │", kDim, "");
             }
+            emit(content);
             row.clear();
             used = 0;
         };
@@ -520,17 +534,22 @@ struct Layout {
             to = body.find('\n', from);
             // FTXUI drops tabs, which would hide text that is still copied: show them as spaces
             std::string source_line;
+            std::vector<unsigned> styles;  // one per byte of source_line
             const std::size_t end = std::min(to, body.size());
             for (std::size_t i = from; i < end && source_line.size() < kMaxCodeLine; ++i) {
                 if (body[i] == '\t') source_line += "    ";
                 else source_line += body[i];
+                styles.resize(source_line.size(), tokens.empty() ? kCode : style_of(tokens[i]));
             }
             if (source_line.size() >= kMaxCodeLine) cut = true;
+            std::size_t at = 0;
             for (const std::string& glyph : ftxui::Utf8ToGlyphs(source_line)) {
                 if (glyph.empty()) continue;
+                at = source_line.find(glyph, at);
                 const int w = ftxui::string_width(glyph);
                 if (used > 0 && used + w > inner) put();
-                row += glyph;
+                add(row, glyph, styles[at], "");
+                at += glyph.size();
                 used += w;
             }
             put();
@@ -607,12 +626,12 @@ int enter_block(MD_BLOCKTYPE type, void* detail, void* user) {
         case MD_BLOCK_ADMONITION:
             l.flush();
             l.gap();
-            l.prefixes.push_back({"│ ", "│ "});
+            l.prefixes.push_back({"│ ", "│ ", kQuote});
             if (type == MD_BLOCK_ADMONITION) {
                 std::string name =
                     clean(attribute(static_cast<MD_BLOCK_ADMONITION_DETAIL*>(detail)->type));
                 for (char& c : name) c = std::toupper(static_cast<unsigned char>(c));
-                l.emit({{name, kBold, ""}});
+                l.emit({{name, kBold | kAdmonition, ""}});
             }
             break;
         case MD_BLOCK_UL:
@@ -634,7 +653,8 @@ int enter_block(MD_BLOCKTYPE type, void* detail, void* user) {
                 marker = std::to_string(l.numbers.back()++) + ". ";
             }
             if (item->is_task) marker = item->task_mark == ' ' ? "□ " : "✓ ";
-            l.prefixes.push_back({marker, std::string(ftxui::string_width(marker), ' ')});
+            l.prefixes.push_back({marker, std::string(ftxui::string_width(marker), ' '),
+                                  item->is_task ? kTask : kBullet});
             break;
         }
         case MD_BLOCK_H: {
@@ -680,7 +700,7 @@ int enter_block(MD_BLOCKTYPE type, void* detail, void* user) {
             break;
         case MD_BLOCK_TH:
         case MD_BLOCK_TD:
-            if (type == MD_BLOCK_TH) l.block_style = kBold;
+            if (type == MD_BLOCK_TH) l.block_style = kBold | kTableHead;
             if (l.skip_row) break;
             ++l.cells;
             l.table.back().push_back({{}, static_cast<MD_BLOCK_TD_DETAIL*>(detail)->align});

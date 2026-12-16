@@ -36,8 +36,12 @@ For diagrams (optional): `cargo install mermaid-rs-renderer --locked`.
 ## Using it
 
 ```
-ttymd [--light] FILE.md
+ttymd [--light] [--theme NAME] FILE.md
 ```
+
+Colours come from your terminal's own palette. `--theme` picks a built-in set instead: `catppuccin-mocha`, `catppuccin-latte` or `gruvbox-dark` (these need a truecolor terminal to look exact; they colour text only, not the background). In Neovim: `vim.g.ttymd_args = { "--theme", "gruvbox-dark" }`.
+
+Code blocks are highlighted for Python, JavaScript, TypeScript, C, C++, shell, Go, Rust, Lua, JSON and YAML, up to 512 KB of code per document; the rest shows in one colour.
 
 | Key | Action |
 |---|---|

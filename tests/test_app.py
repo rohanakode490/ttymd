@@ -53,5 +53,52 @@ for how in ("ctrl-c", "sigterm", "sighup"):
     # the last thing said about the picture must be to delete it, not to send it again
     assert seen.rfind(b"a=d") > seen.rfind(b"a=T"), "%s left the picture behind" % how
     os.close(tty)
+# an unknown theme is an error that names the themes
+for args in (["--theme", "nope", "a.md"], ["a.md", "--theme"]):
+    out = subprocess.run([ttymd] + args, capture_output=True, timeout=20, cwd=work)
+    assert out.returncode == 2, out
+    for name in (b"terminal", b"catppuccin-mocha", b"catppuccin-latte", b"gruvbox-dark"):
+        assert name in out.stderr, out.stderr
+
+# the default uses the terminal's palette; a built-in theme uses its own colours
+with open(os.path.join(work, "code.md"), "w") as f:
+    f.write("```py\ndef f():  # why\n```\n")
+
+
+def screen_of(args):
+    pid, tty = pty.fork()
+    if pid == 0:
+        env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "PATH": "/usr/bin:/bin",
+               "HOME": work, "ASAN_OPTIONS": "detect_leaks=0"}
+        os.chdir(work)
+        os.execve(ttymd, [ttymd] + args + ["code.md"], env)
+    fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 1000, 800))
+    out, quitting, end = b"", False, time.time() + 20
+    while time.time() < end:
+        if not select.select([tty], [], [], 0.1)[0]:
+            continue
+        try:
+            chunk = os.read(tty, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if b"\x1b[6n" in chunk:
+            os.write(tty, b"\x1b[1;1R")
+        if b"q quit" in out and not quitting:
+            quitting = True
+            os.write(tty, b"q")
+    assert os.waitpid(pid, 0)[1] == 0 and quitting, out
+    os.close(tty)
+    return out
+
+
+plain_screen = screen_of([])
+assert b"38;2;" not in plain_screen
+assert b"\x1b[90m" not in plain_screen  # palette grey is the background on some themes
+assert b"38;2;203;166;247" in screen_of(["--theme", "catppuccin-mocha"])  # a keyword
+assert b"38;2;136;57;239" in screen_of(["--theme", "catppuccin-latte"])
+assert b"38;2;251;73;52" in screen_of(["--theme", "gruvbox-dark"])
 shutil.rmtree(work)
 print("PASS")
