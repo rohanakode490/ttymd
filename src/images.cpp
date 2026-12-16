@@ -193,3 +193,13 @@ Bitmap load_image(const std::string& path, std::string& error) {
     if (out.width == 0) error = "unsupported or damaged image";
     return out;
 }
+
+bool keep_within(Bitmap& bitmap, std::size_t& left) {
+    if (bitmap.rgba.size() > left) {
+        bitmap = {};
+        left = 0;
+        return false;
+    }
+    left -= bitmap.rgba.size();
+    return true;
+}

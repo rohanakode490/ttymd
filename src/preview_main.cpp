@@ -6,9 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <random>
 #include <string>
@@ -37,13 +35,9 @@ constexpr const char* kUsage =
 
 constexpr int kMargin = 4;  // columns left free on each side
 
-bool read_file(const char* path, std::string& out) {
-    std::ifstream file(path, std::ios::binary);
-    std::string content{std::istreambuf_iterator<char>(file), {}};
-    if (!file.is_open() || file.bad()) return false;
-    out = std::move(content);
-    return true;
-}
+// shortcut: decoded pictures of one document, then alt text; scale the stored pictures down
+// if real documents ever reach it.
+constexpr std::size_t kPictureBytes = std::size_t{512} << 20;
 
 // Palette colours, so the terminal's theme decides the actual shades.
 Element span_element(const Span& s) {
@@ -122,39 +116,47 @@ public:
         forget();
         loaded_.clear();
         problem_.clear();
-        timeouts_ = 0;
+        formula_failures_ = diagram_failures_ = 0;
+        left_ = kPictureBytes;
     }
 
 private:
     const Bitmap& load(const std::string& src) {
         const auto [at, is_new] = loaded_.try_emplace(src);
-        if (is_new && !src.empty() && src[0] == kFormula) {
-            // a document full of formulas that never finish must not freeze the viewer
-            if (timeouts_ < 3) {
-                std::string error;
-                at->second = render_formula(src.substr(1), term_.cell_h * 1.1f,
-                                            dark ? 0xffffff : 0x000000, error);
-                if (error == "formula took too long") ++timeouts_;
+        if (is_new && left_ > 0) {
+            at->second = decode(src);
+            if (!keep_within(at->second, left_)) {
+                problem_ = "too many large pictures: some show as text";
             }
-            return at->second;
-        }
-        if (is_new && !src.empty() && src[0] == kDiagram) {
-            if (timeouts_ < 3) {
-                std::string error;
-                at->second = render_diagram(src.substr(1), dark, error);
-                if (!error.empty()) {
-                    problem_ = error;
-                    ++timeouts_;  // stop trying after a few failures
-                }
-            }
-            return at->second;
-        }
-        // Local files only. A document must not make the viewer go on the network.
-        if (is_new && src.find("://") == std::string::npos && src.rfind("data:", 0) != 0) {
-            std::string error;
-            at->second = load_image((folder_ / unescape(src)).string(), error);
         }
         return at->second;
+    }
+
+    Bitmap decode(const std::string& src) {
+        std::string error;
+        // a document full of renderers that fail must not freeze the viewer: give up after three
+        if (!src.empty() && src[0] == kFormula) {
+            if (formula_failures_ >= 3) return {};
+            Bitmap out = render_formula(src.substr(1), term_.cell_h * 1.1f,
+                                        dark ? 0xffffff : 0x000000, error);
+            // a hang or a crash; a formula that is merely wrong fails at once and is not counted
+            if (error == "formula took too long" || error == "formula could not be typeset") {
+                ++formula_failures_;
+            }
+            return out;
+        }
+        if (!src.empty() && src[0] == kDiagram) {
+            if (diagram_failures_ >= 3) return {};
+            Bitmap out = render_diagram(src.substr(1), dark, error);
+            if (!error.empty()) {
+                problem_ = error;
+                ++diagram_failures_;
+            }
+            return out;
+        }
+        // Local files only. A document must not make the viewer go on the network.
+        if (src.find("://") != std::string::npos || src.rfind("data:", 0) == 0) return {};
+        return load_image((folder_ / unescape(src)).string(), error);
     }
 
     static std::string unescape(const std::string& url) {  // "my%20pic.png"
@@ -191,7 +193,8 @@ private:
     const TermInfo& term_;
     ScreenInteractive& screen_;
     std::uint32_t next_;
-    int timeouts_ = 0;
+    int formula_failures_ = 0, diagram_failures_ = 0;
+    std::size_t left_ = kPictureBytes;
     std::string problem_;
     std::map<std::string, Bitmap> loaded_;
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
@@ -245,9 +248,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", kUsage);
         return 2;
     }
-    std::string source;
-    if (!read_file(file, source)) {
-        std::fprintf(stderr, "ttymd: cannot read %s\n", file);
+    std::string source, error;
+    if (!read_document(file, source, error)) {
+        std::fprintf(stderr, "ttymd: %s: %s\n", file, error.c_str());
         return 1;
     }
     if (!isatty(STDOUT_FILENO)) {  // piped: plain text, no escape codes
@@ -341,12 +344,12 @@ int main(int argc, char** argv) {
             return true;
         }
         if (event == Event::Character('r')) {
-            if (read_file(file, source)) {
+            if (read_document(file, source, error)) {
                 pictures.reload();
                 stale = true;
                 status = "reloaded";
             } else {
-                status = "cannot read the file";
+                status = "not reloaded: " + error;
             }
             return true;
         }

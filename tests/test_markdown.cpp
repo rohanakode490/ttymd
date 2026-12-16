@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -270,5 +271,20 @@ int main() {
     plain("# 日本", 1);
     plain("\xff\xfe bad bytes");
 
+    // documents are read with a size limit; a directory or an endless file is an error
+    {
+        std::string out = "untouched", error;
+        assert(!read_document(".", out, error) && error == "cannot read" && out == "untouched");
+        assert(!read_document("/dev/zero", out, error) && error == "file too large");
+        assert(!read_document("/no/such/file", out, error) && out == "untouched");
+        std::ofstream("read_document.tmp") << "# hi\n";
+        assert(read_document("read_document.tmp", out, error) && out == "# hi\n" && error.empty());
+        std::remove("read_document.tmp");
+    }
+
+    // unclosed tags must not take quadratic time: the ctest timeout is the assertion
+    std::string tags = "<div>\n";
+    for (int i = 0; i < 1500000; ++i) tags += "<a";
+    layout_markdown(tags, 40);
     std::puts("PASS");
 }

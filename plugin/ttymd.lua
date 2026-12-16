@@ -28,7 +28,7 @@ local function preview()
     local out = vim.fn.system(vim.list_extend(tmux, argv))
     if vim.v.shell_error ~= 0 then vim.notify("Ttymd: " .. out, vim.log.levels.ERROR) end
   else
-    vim.cmd("vsplit")
+    vim.cmd("vnew") -- termopen takes over the current buffer, so give it an empty one
     vim.fn.termopen(argv)
     vim.cmd("startinsert")
   end

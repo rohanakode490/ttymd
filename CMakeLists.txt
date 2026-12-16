@@ -54,7 +54,7 @@ target_link_libraries(terminal PUBLIC render)
 pkg_check_modules(IMAGE_LIBS REQUIRED IMPORTED_TARGET libwebp libwebpdemux libtiff-4)
 # AVIF is optional until libavif's headers are installed (Ubuntu: libavif-dev).
 find_path(AVIF_INCLUDE_DIR avif/avif.h)
-find_library(AVIF_LIBRARY NAMES avif libavif.so.16)
+find_library(AVIF_LIBRARY NAMES avif)
 
 add_library(images src/images.cpp)
 target_link_libraries(images PUBLIC render PRIVATE lunasvg::lunasvg PkgConfig::IMAGE_LIBS)
@@ -120,6 +120,13 @@ add_executable(test_math_layout tests/test_math_layout.cpp)
 target_link_libraries(test_math_layout markdown ftxui::screen)
 add_test(NAME math_layout COMMAND test_math_layout)
 set_tests_properties(math_layout PROPERTIES TIMEOUT 20)
+set_tests_properties(markdown PROPERTIES TIMEOUT 10)
+
+find_program(NVIM nvim)
+if(NVIM)
+  add_test(NAME plugin COMMAND ${NVIM} -u NONE -i NONE -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plugin.lua)
+  set_tests_properties(plugin PROPERTIES TIMEOUT 30)
+endif()
 
 add_executable(test_images tests/test_images.cpp)
 target_link_libraries(test_images images)

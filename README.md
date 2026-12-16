@@ -92,6 +92,7 @@ This lets programs in a pane send instructions straight to your terminal. That i
 
 ## Known limits
 
+- A document may be at most 10 MB, and its decoded pictures at most 512 MB together; pictures past that show as their alt text.
 - Inline `$...$` math is symbols, not a picture: a drawn fraction does not fit in a one-line-high row. Unusual LaTeX appears as written.
 - In terminals without images, `$$` math is drawn as 2D text only when it can be drawn exactly and fits the window. A formula that is too wide, too tall, or uses a construct the drawing does not know (a tall angle bracket, an unknown environment) falls back to one line of symbols. Tall braces need an odd number of rows.
 - Block-character images are recognisable, not sharp. For that reason, formulas in a terminal without the Kitty protocol are shown as symbols.

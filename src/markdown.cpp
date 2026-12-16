@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <functional>
 #include <numeric>
 
@@ -104,6 +105,7 @@ struct Piece {
 // Keeps the words, picks out the images, drops other tags and comments.
 std::vector<Piece> read_html(const std::string& html) {
     std::vector<Piece> out(1);
+    auto close = html.find('>');  // kept between tags: searching at every '<' is quadratic
     for (std::size_t i = 0; i < html.size();) {
         if (html.compare(i, 4, "<!--") == 0) {
             const auto end = html.find("-->", i + 4);
@@ -113,7 +115,8 @@ std::vector<Piece> read_html(const std::string& html) {
         const bool tag = html[i] == '<' && i + 1 < html.size() &&
                          (std::isalpha(static_cast<unsigned char>(html[i + 1])) ||
                           html[i + 1] == '/' || html[i + 1] == '!');
-        const auto end = tag ? html.find('>', i) : std::string::npos;
+        if (tag && close != std::string::npos && close < i) close = html.find('>', i);
+        const auto end = tag ? close : std::string::npos;
         if (end == std::string::npos) {
             out.back().words += html[i++];
             continue;
@@ -775,6 +778,28 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
 }
 
 }  // namespace
+
+bool read_document(const std::string& path, std::string& out, std::string& error) {
+    constexpr std::size_t kMaxDocument = 10 << 20;
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    std::string content;
+    if (file) {  // counted while reading: a pipe or a device has no size to ask for
+        char chunk[65536];
+        for (std::size_t n; content.size() <= kMaxDocument &&
+                            (n = std::fread(chunk, 1, sizeof chunk, file)) > 0;) {
+            content.append(chunk, n);
+        }
+    }
+    const bool failed = !file || std::ferror(file);
+    if (file) std::fclose(file);
+    if (failed || content.size() > kMaxDocument) {
+        error = failed ? "cannot read" : "file too large";
+        return false;
+    }
+    error.clear();
+    out = std::move(content);
+    return true;
+}
 
 std::string clean_for_display(const std::string& text) { return clean(text); }
 

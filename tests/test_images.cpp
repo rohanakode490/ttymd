@@ -73,6 +73,13 @@ int main() {
     const Bitmap small = shrink({two, 2, 1}, 1, 1);
     assert(small.width == 1 && small.rgba[0] == 200 && small.rgba[1] == 0 && small.rgba[3] == 127);
 
+    // a document's pictures share one memory budget, so many large ones cannot exhaust memory
+    std::size_t left = 100;
+    Bitmap first{std::vector<std::uint8_t>(64), 4, 4}, second = first, third{{1, 2, 3, 4}, 1, 1};
+    assert(keep_within(first, left) && left == 36 && first.width == 4);
+    assert(!keep_within(second, left) && second.width == 0 && second.rgba.empty() && left == 0);
+    assert(!keep_within(third, left) && third.width == 0);  // once full, nothing more is kept
+
     fs::remove_all(dir);
     std::puts("PASS");
 }

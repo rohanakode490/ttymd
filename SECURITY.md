@@ -7,8 +7,8 @@
 - **Terminal escape sequences in a document.** Control characters and invalid UTF-8 are stripped before text reaches the screen, and again from code you copy. A file cannot reprogram your terminal or write to your clipboard.
 - **Network access.** Remote image URLs are never fetched; they show their alt text.
 - **Reading other files through an SVG.** The SVG library can normally open any local path an SVG points to; the build patches that out (`cmake/no_svg_file_links.cmake`) and a test covers it.
-- **Resource exhaustion.** Image files are limited to 50 MB, 40 million pixels and 10,000 pixels a side (SVG: 2,000); formulas to 4,000 characters; and nesting depth is capped.
-- **Hangs and crashes in renderers.** Formulas (MicroTeX) and diagrams (`mmdr`) run in a child process with a time limit (2 s and 5 s) and, for formulas, a memory limit. A formula that never finishes cannot freeze the viewer, and after three failures the viewer stops trying.
+- **Resource exhaustion.** A document is limited to 10 MB. Image files are limited to 50 MB, 40 million pixels and 10,000 pixels a side (SVG: 2,000), and all the decoded pictures of one document to 512 MB. Formulas are limited to 4,000 characters, and nesting depth is capped.
+- **Hangs and crashes in renderers.** Formulas (MicroTeX) and diagrams (`mmdr`) run in a child process with a time limit (2 s and 5 s) and, for formulas, a memory limit. A formula that never finishes cannot freeze the viewer. After three formulas that hang or crash, or three diagrams that fail, the viewer stops trying that kind.
 - **Shell injection.** External programs are started with an argument list, never through a shell. Diagram files are written to a private temporary folder that is removed afterwards.
 
 ## What it does not defend against

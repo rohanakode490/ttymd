@@ -37,6 +37,9 @@ constexpr char kDiagram = '\x02';
 // document asked for, or 0. {0, 0} means it cannot be shown, and its alt text is used.
 using ImageSizer = std::function<Size(const std::string& src, int max_cols, int width_px)>;
 
+// Reads a document of at most 10 MB. On failure `out` is untouched and `error` says why.
+bool read_document(const std::string& path, std::string& out, std::string& error);
+
 // Text with control characters dropped and invalid UTF-8 replaced: what may be shown on screen.
 std::string clean_for_display(const std::string& text);
 
