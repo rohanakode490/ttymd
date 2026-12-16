@@ -43,7 +43,7 @@ FetchContent_MakeAvailable(stb ftxui microtex md4c lunasvg)
 
 find_package(Fontconfig REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CAIRO_LIBS REQUIRED IMPORTED_TARGET cairo pango pangocairo)
+pkg_check_modules(CAIRO_LIBS REQUIRED IMPORTED_TARGET cairo pango pangocairo freetype2)
 
 add_library(render src/render.cpp)
 target_include_directories(render PUBLIC src)
@@ -78,6 +78,8 @@ add_library(viewer src/viewer.cpp)
 target_link_libraries(viewer PUBLIC render ftxui::dom ftxui::screen)
 
 add_library(formula src/formula.cpp ${microtex_SOURCE_DIR}/platform/cairo/graphic_cairo.cpp)
+set_source_files_properties(${microtex_SOURCE_DIR}/platform/cairo/graphic_cairo.cpp PROPERTIES
+  COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/cmake/fontconfig_compat.h")
 target_include_directories(formula PUBLIC src)
 target_include_directories(formula SYSTEM PRIVATE
   ${microtex_SOURCE_DIR}/lib ${microtex_SOURCE_DIR}/platform/cairo)

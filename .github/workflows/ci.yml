@@ -30,7 +30,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/ttymd"
       - name: Build
-        run: cmake --build build -j 4
+        run: cmake --build build -j 4 -- -k # keep going: show every error, not just the first
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Install, then run the installed program
