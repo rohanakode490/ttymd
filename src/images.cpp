@@ -1,4 +1,5 @@
 #include "images.hpp"
+#include "child.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -91,7 +92,7 @@ Bitmap tiff(const std::string& path) {
     return out;
 }
 
-Bitmap svg(const std::string& data) {
+Bitmap draw_svg(const std::string& data) {
     const auto document = lunasvg::Document::loadFromData(data.data(), data.size());
     if (!document) return {};
     float w = document->width(), h = document->height();
@@ -103,6 +104,14 @@ Bitmap svg(const std::string& data) {
     if (drawn.isNull()) return {};
     drawn.convertToRGBA();
     return copy_of(drawn.data(), drawn.width(), drawn.height(), drawn.stride());
+}
+
+// The SVG library has no limits of its own, and small files crash it or exhaust memory.
+Bitmap svg(const std::string& data) {
+    Bitmap out;
+    std::string unused;
+    draw_in_child([&](std::string&) { return draw_svg(data); }, 5, out, unused);
+    return out;
 }
 
 #ifdef HAVE_AVIF

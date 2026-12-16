@@ -1,10 +1,16 @@
 #undef NDEBUG
 #include <cassert>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 
+#include <unistd.h>
+
+#include "child.hpp"
 #include "images.hpp"
 
 namespace fs = std::filesystem;
@@ -67,6 +73,57 @@ int main() {
     const Bitmap spy = load_image((dir / "spy.svg").string(), error);
     assert(spy.width == 10);
     for (std::size_t i = 3; i < spy.rgba.size(); i += 4) assert(spy.rgba[i] == 0);
+
+    // small hostile SVGs crash or exhaust the SVG library: that must cost the picture, not us
+    {
+        const auto wrap = [](const std::string& body) {
+            return "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>" + body + "</svg>";
+        };
+        std::string uses = "<defs><rect id='a0' width='1' height='1'/>";
+        for (int i = 1; i <= 7; ++i) {
+            uses += "<g id='a" + std::to_string(i) + "'>";
+            for (int k = 0; k < 10; ++k) uses += "<use href='#a" + std::to_string(i - 1) + "'/>";
+            uses += "</g>";
+        }
+        uses += "</defs><use href='#a7'/>";
+        std::string deep;
+        for (int i = 0; i < 100000; ++i) deep += "<g>";
+        for (int i = 0; i < 100000; ++i) deep += "</g>";
+        const std::string hostile[] = {
+            uses, deep,
+            "<path d='M0 0H1e9' stroke='red' stroke-dasharray='1'/>",
+            "<defs><pattern id='p' width='30000' height='30000' patternUnits='userSpaceOnUse'>"
+            "<rect width='5' height='5'/></pattern></defs><rect width='10' height='10' fill='url(#p)'/>"};
+        for (const std::string& body : hostile) {
+            write(dir / "hostile.svg", wrap(body));
+            assert(fails(dir / "hostile.svg"));
+        }
+    }
+
+    // a crashing child must not run the viewer's signal handlers: FTXUI's restores the terminal
+    {
+        int ends[2];
+        assert(pipe(ends) == 0);
+        static int report;
+        report = ends[1];
+        std::signal(SIGSEGV, [](int) { if (write(report, "x", 1) == 1) _exit(1); _exit(2); });
+        Bitmap out;
+        const auto crash = [](std::string&) -> Bitmap { std::raise(SIGSEGV); return {}; };
+        assert(draw_in_child(crash, 5, out, error) == ChildResult::crashed);
+        std::signal(SIGSEGV, SIG_DFL);
+        close(ends[1]);
+        char c;
+        assert(read(ends[0], &c, 1) == 0);
+        close(ends[0]);
+    }
+
+    // renderers share a time budget per document: once it is spent, nothing more is run
+    {
+        TimeBudget budget{std::chrono::milliseconds(50)};
+        int runs = 0;
+        const auto slow = [&] { ++runs; std::this_thread::sleep_for(std::chrono::milliseconds(60)); };
+        assert(budget.run(slow) && !budget.run(slow) && runs == 1);
+    }
 
     // shrinking averages colour by opacity
     const std::uint8_t two[] = {200, 0, 0, 255, 0, 200, 0, 0};

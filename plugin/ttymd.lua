@@ -24,8 +24,12 @@ local function preview()
   vim.list_extend(argv, { file })
 
   if vim.env.TMUX and vim.env.TMUX ~= "" then
-    local tmux = { "tmux", "split-window", "-h", "-c", vim.fn.fnamemodify(file, ":h") }
-    local out = vim.fn.system(vim.list_extend(tmux, argv))
+    -- no -c: tmux expands it, and runs "#(...)" in a folder name. The file path is absolute.
+    local tmux = { "tmux", "split-window", "-h" }
+    for _, a in ipairs(argv) do
+      table.insert(tmux, (a:gsub(";$", "\\;"))) -- else tmux ends the command there
+    end
+    local out = vim.fn.system(tmux)
     if vim.v.shell_error ~= 0 then vim.notify("Ttymd: " .. out, vim.log.levels.ERROR) end
   else
     vim.cmd("vnew") -- termopen takes over the current buffer, so give it an empty one

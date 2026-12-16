@@ -17,7 +17,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -32,7 +34,10 @@ jobs:
       - name: Build
         run: cmake --build build -j 4 -- -k # keep going: show every error, not just the first
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          # these two are only registered if nvim and python3 were found: do not skip quietly
+          for test in app plugin; do ctest --test-dir build -N | grep -q " $test\$"; done
+          ctest --test-dir build --output-on-failure
       - name: Install, then run the installed program
         run: |
           cmake --install build

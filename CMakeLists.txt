@@ -9,6 +9,17 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Documents are untrusted: turn a memory mistake into a crash rather than a foothold. Set
+# before the dependencies, so they are built the same way.
+include(CheckPIESupported)
+check_pie_supported()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_compile_options(-fstack-protector-strong)
+add_compile_definitions(_GLIBCXX_ASSERTIONS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_link_options(-Wl,-z,relro,-z,now)
+endif()
+
 # MD4C would otherwise switch every library in the project to shared.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
@@ -56,8 +67,11 @@ pkg_check_modules(IMAGE_LIBS REQUIRED IMPORTED_TARGET libwebp libwebpdemux libti
 find_path(AVIF_INCLUDE_DIR avif/avif.h)
 find_library(AVIF_LIBRARY NAMES avif)
 
+add_library(child src/child.cpp)
+target_link_libraries(child PUBLIC render)
+
 add_library(images src/images.cpp)
-target_link_libraries(images PUBLIC render PRIVATE lunasvg::lunasvg PkgConfig::IMAGE_LIBS)
+target_link_libraries(images PUBLIC render PRIVATE child lunasvg::lunasvg PkgConfig::IMAGE_LIBS)
 target_include_directories(images SYSTEM PRIVATE ${stb_SOURCE_DIR})
 if(AVIF_INCLUDE_DIR AND AVIF_LIBRARY)
   target_compile_definitions(images PUBLIC HAVE_AVIF)
@@ -83,7 +97,7 @@ set_source_files_properties(${microtex_SOURCE_DIR}/platform/cairo/graphic_cairo.
 target_include_directories(formula PUBLIC src)
 target_include_directories(formula SYSTEM PRIVATE
   ${microtex_SOURCE_DIR}/lib ${microtex_SOURCE_DIR}/platform/cairo)
-target_link_libraries(formula PRIVATE microtex PkgConfig::CAIRO_LIBS Fontconfig::Fontconfig)
+target_link_libraries(formula PRIVATE child microtex PkgConfig::CAIRO_LIBS Fontconfig::Fontconfig)
 target_compile_definitions(formula PRIVATE
   MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math"
   MATH_FONT_INSTALL_DIR="${CMAKE_INSTALL_FULL_DATADIR}/ttymd/fonts")
@@ -122,12 +136,19 @@ add_executable(test_math_layout tests/test_math_layout.cpp)
 target_link_libraries(test_math_layout markdown ftxui::screen)
 add_test(NAME math_layout COMMAND test_math_layout)
 set_tests_properties(math_layout PROPERTIES TIMEOUT 20)
-set_tests_properties(markdown PROPERTIES TIMEOUT 10)
+set_tests_properties(markdown PROPERTIES TIMEOUT 30)
 
 find_program(NVIM nvim)
 if(NVIM)
   add_test(NAME plugin COMMAND ${NVIM} -u NONE -i NONE -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plugin.lua)
   set_tests_properties(plugin PROPERTIES TIMEOUT 30)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME app COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_app.py
+    $<TARGET_FILE:ttymd> ${CMAKE_CURRENT_SOURCE_DIR}/sample/images)
+  set_tests_properties(app PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(test_images tests/test_images.cpp)

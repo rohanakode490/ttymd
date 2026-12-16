@@ -1,0 +1,57 @@
+# Run by ctest: python3 tests/test_app.py path/to/ttymd path/to/sample/images
+import fcntl, os, pty, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
+
+ttymd, images = sys.argv[1], sys.argv[2]
+work = tempfile.mkdtemp(prefix="ttymd-test-app")
+
+# a file name must not be able to drive the terminal through an error message
+for args in (["no\x1b]0;x\x07.md"], ["--\x1b]0;x\x07"]):
+    out = subprocess.run([ttymd] + args, capture_output=True, timeout=20, cwd=work)
+    assert out.returncode != 0 and out.stderr, out
+    assert b"\x1b" not in out.stderr and b"\x07" not in out.stderr, out.stderr
+
+# leaving by Ctrl-C or a signal must free the pictures held by a Kitty terminal, as q does
+shutil.copy(os.path.join(images, "photo.png"), work)
+with open(os.path.join(work, "a.md"), "w") as f:
+    f.write("![p](photo.png)\n")
+for how in ("ctrl-c", "sigterm", "sighup"):
+    pid, tty = pty.fork()
+    if pid == 0:
+        env = {"TERM": "xterm-kitty", "PATH": "/usr/bin:/bin", "HOME": work,
+               "ASAN_OPTIONS": "detect_leaks=0"}
+        os.chdir(work)
+        os.execve(ttymd, [ttymd, "a.md"], env)
+    fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 1000, 800))
+    seen = b""
+
+    def read_until(what):
+        global seen
+        end = time.time() + 20
+        while what is None or what not in seen:
+            assert time.time() < end, "%s: never saw %r" % (how, what)
+            if select.select([tty], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(tty, 65536)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    assert what is None, "%s: ttymd ended before %r" % (how, what)
+                    return
+                seen += chunk
+                if b"\x1b[6n" in chunk:  # FTXUI asks where the cursor is
+                    os.write(tty, b"\x1b[1;1R")
+
+    read_until(b"a=T")
+    if how == "ctrl-c":
+        os.write(tty, b"\x03")
+    else:
+        os.kill(pid, getattr(signal, how.upper()))
+    read_until(None)  # everything until it exits
+    status = os.waitpid(pid, 0)[1]
+    want = 0 if how == "ctrl-c" else getattr(signal, how.upper())  # it still dies of a signal
+    assert status == want, "%s: exit status %d" % (how, status)
+    # the last thing said about the picture must be to delete it, not to send it again
+    assert seen.rfind(b"a=d") > seen.rfind(b"a=T"), "%s left the picture behind" % how
+    os.close(tty)
+shutil.rmtree(work)
+print("PASS")

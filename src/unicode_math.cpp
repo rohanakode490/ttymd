@@ -192,13 +192,16 @@ std::string unicode_math(const std::string& tex) {
     }
     // tidy: one space at most (two for \quad), none at the ends or inside brackets of a matrix
     std::string tidy;
+    // looked up once: searching again at every character is quadratic
+    const bool matrix = tex.find("matrix") != std::string::npos;
+    bool semicolon = false;
     for (const char c : out) {
         const std::size_t n = tidy.size();
         if (c == ' ' && n >= 2 && tidy[n - 1] == ' ' && tidy[n - 2] == ' ') continue;
         if (c == ';' && n && tidy[n - 1] == ' ') tidy.pop_back();
-        if (c == ')' && n && tidy[n - 1] == ' ' && tidy.find(';') != std::string::npos)
-            tidy.pop_back();
-        if (c == ' ' && n && tidy[n - 1] == '(' && tex.find("matrix") != std::string::npos) continue;
+        if (c == ')' && n && tidy[n - 1] == ' ' && semicolon) tidy.pop_back();
+        if (c == ' ' && n && tidy[n - 1] == '(' && matrix) continue;
+        semicolon = semicolon || c == ';';
         tidy += c;
     }
     const auto first = tidy.find_first_not_of(' ');

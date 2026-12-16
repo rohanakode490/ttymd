@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -38,6 +39,10 @@ constexpr int kMargin = 4;  // columns left free on each side
 // shortcut: decoded pictures of one document, then alt text; scale the stored pictures down
 // if real documents ever reach it.
 constexpr std::size_t kPictureBytes = std::size_t{512} << 20;
+constexpr std::chrono::seconds kRenderTime{15};  // for all the pictures of one document
+
+// The signal that ended the viewer, if one did.
+volatile std::sig_atomic_t ended_by = 0;
 
 // Palette colours, so the terminal's theme decides the actual shades.
 Element span_element(const Span& s) {
@@ -111,6 +116,15 @@ public:
         sent_.clear();
     }
 
+    // For after the screen has gone, when a signal ended it: Kitty keeps the pictures with the
+    // alternate screen, so go back to it to delete them.
+    void forget_left_behind() {
+        if (sent_.empty()) return;
+        std::cout << "\x1b[?1049h";
+        forget();
+        std::cout << "\x1b[?1049l" << std::flush;
+    }
+
     // Images on disk may have changed.
     void reload() {
         forget();
@@ -118,14 +132,16 @@ public:
         problem_.clear();
         formula_failures_ = diagram_failures_ = 0;
         left_ = kPictureBytes;
+        time_ = {kRenderTime};
     }
 
 private:
     const Bitmap& load(const std::string& src) {
         const auto [at, is_new] = loaded_.try_emplace(src);
         if (is_new && left_ > 0) {
-            at->second = decode(src);
-            if (!keep_within(at->second, left_)) {
+            if (!time_.run([&] { at->second = decode(src); })) {
+                problem_ = "pictures took too long: some show as text";
+            } else if (!keep_within(at->second, left_)) {
                 problem_ = "too many large pictures: some show as text";
             }
         }
@@ -195,6 +211,7 @@ private:
     std::uint32_t next_;
     int formula_failures_ = 0, diagram_failures_ = 0;
     std::size_t left_ = kPictureBytes;
+    TimeBudget time_{kRenderTime};
     std::string problem_;
     std::map<std::string, Bitmap> loaded_;
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
@@ -235,7 +252,8 @@ int main(int argc, char** argv) {
             std::puts(kUsage);
             return 0;
         } else if (arg.size() > 1 && arg[0] == '-') {
-            std::fprintf(stderr, "ttymd: unknown option %s\n%s\n", arg.c_str(), kUsage);
+            std::fprintf(stderr, "ttymd: unknown option %s\n%s\n",
+                         clean_for_display(arg).c_str(), kUsage);
             return 2;
         } else if (file) {
             std::fprintf(stderr, "%s\n", kUsage);
@@ -250,7 +268,7 @@ int main(int argc, char** argv) {
     }
     std::string source, error;
     if (!read_document(file, source, error)) {
-        std::fprintf(stderr, "ttymd: %s: %s\n", file, error.c_str());
+        std::fprintf(stderr, "ttymd: %s: %s\n", clean_for_display(file).c_str(), error.c_str());
         return 1;
     }
     if (!isatty(STDOUT_FILENO)) {  // piped: plain text, no escape codes
@@ -353,12 +371,23 @@ int main(int argc, char** argv) {
             }
             return true;
         }
-        if (event == Event::Character('q')) {
+        if (event == Event::Character('q') || event == Event::CtrlC) {
             pictures.forget();
             screen.ExitLoopClosure()();
             return true;
         }
         return false;
     });
+    screen.ForceHandleCtrlC(false);  // ours to handle, or FTXUI redraws after we clean up
+    // FTXUI catches these, restores the screen and raises them again for whoever was there
+    // before: be there, so that the pictures can still be deleted
+    for (const int s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) {
+        std::signal(s, [](int got) { ended_by = got; });
+    }
     screen.Loop(page);
+    pictures.forget_left_behind();
+    if (ended_by) {  // now die of it, as the caller expects
+        std::signal(ended_by, SIG_DFL);
+        std::raise(ended_by);
+    }
 }

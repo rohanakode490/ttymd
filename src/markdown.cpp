@@ -2,6 +2,11 @@
 #include "math_layout.hpp"
 #include "unicode_math.hpp"
 
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -51,13 +56,16 @@ std::string clean(const std::string& in) {
             ok = (next & 0xC0) == 0x80;
             c = (c << 6) | (next & 0x3F);
         }
-        if (!ok || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) {
+        constexpr unsigned kSmallest[] = {0, 0, 0x80, 0x800, 0x10000};  // else "overlong"
+        if (!ok || c < kSmallest[len] || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) {
             utf8(out, 0xFFFD);
             ++i;
             continue;
         }
         i += len;
         if ((c < 0x20 && c != '\n' && c != '\t') || (c >= 0x7F && c <= 0x9F)) continue;
+        // direction overrides can make code read as something other than what is copied
+        if ((c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) continue;
         utf8(out, c);
     }
     return out;
@@ -155,12 +163,28 @@ int width_of(const Line& line) {
     return w;
 }
 
-// Word wrap. A word may span several styles; a word wider than the line is split.
-std::vector<Line> wrap(const Line& spans, int width) {
+// A short document must not make a layout that fills memory (a table of empty rows can).
+constexpr std::size_t kMaxLayoutBytes = std::size_t{256} << 20;
+constexpr std::size_t kMaxCodeLine = std::size_t{1} << 20;  // characters, tabs expanded
+
+// roughly what a line holds
+std::size_t cost(const Line& line) {
+    std::size_t bytes = sizeof(Line);
+    for (const Span& s : line) {
+        bytes += sizeof(Span) + s.text.size() + s.url.size() + s.image.size() + s.copy.size();
+    }
+    return bytes;
+}
+
+// Word wrap. A word may span several styles; a word wider than the line is split. Stops once
+// the lines hold more than `limit` bytes.
+std::vector<Line> wrap(const Line& spans, int width, std::size_t limit) {
     std::vector<Line> out;
     Line line, word, spaces;
     int used = 0;
+    std::size_t bytes = 0;
     const auto new_line = [&] {
+        bytes += cost(line);
         out.push_back(std::move(line));
         line.clear();
         used = 0;
@@ -175,10 +199,12 @@ std::vector<Line> wrap(const Line& spans, int width) {
             used += gap;
         }
         for (const Span& s : word) {
+            if (bytes > limit) break;
             for (const std::string& glyph : ftxui::Utf8ToGlyphs(s.text)) {
                 if (glyph.empty()) continue;  // second half of a wide character
                 const int g = ftxui::string_width(glyph);
                 if (used > 0 && used + g > width) new_line();
+                if (bytes > limit) break;
                 add(line, glyph, s.style, s.url);
                 used += g;
             }
@@ -188,6 +214,7 @@ std::vector<Line> wrap(const Line& spans, int width) {
     };
     for (const Span& s : spans) {
         for (const char c : s.text) {
+            if (bytes > limit) return out;
             if (c == '\n') {
                 place_word();
                 spaces.clear();
@@ -216,18 +243,24 @@ struct Cell {
     MD_ALIGN align = MD_ALIGN_DEFAULT;
 };
 
+constexpr std::size_t kMaxCells = 200'000;  // of one table: rows past this are not stored
+
 struct Layout {
     int width;
     const char* source = nullptr;
     std::size_t source_size = 0;
     std::vector<Line> lines;
+    std::size_t bytes = 0;  // roughly what `lines` holds
     Line text;  // inline text of the block being read
+    std::size_t text_bytes = 0;  // roughly what `text` holds
     std::vector<Prefix> prefixes;
     std::vector<bool> tight;   // one per open list
     std::vector<int> numbers;  // next item number per open list, 0 for bullets
     std::vector<std::string> urls;
     std::vector<std::vector<Cell>> table;
     int header_rows = 0;
+    std::size_t cells = 0;  // stored for the table being read
+    bool skip_row = false;
     unsigned block_style = 0;
     int bold = 0, italic = 0, strike = 0, code = 0, dim = 0;
     bool in_code = false, in_html = false, in_math = false, gap_wanted = false;
@@ -245,7 +278,11 @@ struct Layout {
     }
 
     void say(const std::string& s) {
+        if (full()) return;
+        const std::size_t before = text.size();
         add(text, clean(s), style(), urls.empty() ? std::string() : urls.back());
+        if (text.size() > before) text_bytes += sizeof(Span) + text.back().url.size();
+        if (text_bytes > kMaxLayoutBytes) bytes = kMaxLayoutBytes;  // too much: cut off here
     }
 
     // Prefix columns for the next line; stops nesting from eating the whole width.
@@ -273,6 +310,17 @@ struct Layout {
         return std::max(1, width - used);
     }
 
+    bool full() const { return bytes >= kMaxLayoutBytes; }
+
+    void push(Line line) {
+        if (full()) return;
+        bytes += cost(line);
+        lines.push_back(std::move(line));
+    }
+
+    // what wrap() may still produce
+    std::size_t left() const { return full() ? 0 : kMaxLayoutBytes - bytes; }
+
     void emit(const Line& content) {
         Line line = prefix();
         for (const Span& s : content) {
@@ -282,7 +330,7 @@ struct Layout {
                 line.push_back(s);
             }
         }
-        lines.push_back(std::move(line));
+        push(std::move(line));
     }
 
     // Blank line between blocks, but not between the items of a tight list.
@@ -290,7 +338,7 @@ struct Layout {
         if (gap_wanted && !lines.empty() && (tight.empty() || !tight.back())) {
             std::vector<Prefix> saved = prefixes;
             for (Prefix& p : prefixes) p.used = true;
-            lines.push_back(prefix());
+            push(prefix());
             prefixes = std::move(saved);
         }
         gap_wanted = false;
@@ -302,8 +350,12 @@ struct Layout {
         });
         if (blank) text.clear();  // nothing but space around an image
         if (text.empty()) return;
+        text_bytes = 0;
+        // say() marks the layout full when the text alone is too big: still show its start
+        const std::size_t limit = full() ? kMaxLayoutBytes / 8 : left();
+        if (full()) bytes -= limit;
         gap();
-        for (const Line& line : wrap(text, room())) emit(line);
+        for (const Line& line : wrap(text, room(), limit)) emit(line);
         text.clear();
         gap_wanted = true;
     }
@@ -391,7 +443,7 @@ struct Layout {
                 emit({{row.empty() ? "" : "  " + row, 0, "", ""}});  // a blank row stays blank
             }
         } else {  // not drawable, or too wide: the one-line form, wrapped
-            for (Line part : wrap({{unicode_math(cleaned), 0, "", ""}}, std::max(1, room() - 2))) {
+            for (Line part : wrap({{unicode_math(cleaned), 0, "", ""}}, std::max(1, room() - 2), left())) {
                 part.insert(part.begin(), {"  ", 0, "", ""});
                 emit(part);
             }
@@ -446,7 +498,9 @@ struct Layout {
         const int inner = std::max(1, room() - (boxed ? 4 : 2));
         std::string body = clean(raw);
         if (!body.empty() && body.back() == '\n') body.pop_back();
+        const std::size_t header = lines.size();
         code_header(body, boxed);
+        bool cut = false;
         std::string row;
         int used = 0;
         const auto put = [&] {
@@ -461,20 +515,35 @@ struct Layout {
             row.clear();
             used = 0;
         };
-        for (const std::string& glyph : ftxui::Utf8ToGlyphs(body)) {
-            if (glyph.empty()) continue;
-            if (glyph == "\n") {
-                put();
-                continue;
+        // line by line, so that no newline can end up inside a glyph with a combining mark
+        for (std::size_t from = 0, to = 0; to != std::string::npos && !full(); from = to + 1) {
+            to = body.find('\n', from);
+            // FTXUI drops tabs, which would hide text that is still copied: show them as spaces
+            std::string source_line;
+            const std::size_t end = std::min(to, body.size());
+            for (std::size_t i = from; i < end && source_line.size() < kMaxCodeLine; ++i) {
+                if (body[i] == '\t') source_line += "    ";
+                else source_line += body[i];
             }
-            const std::string shown = glyph == "\t" ? "    " : glyph;
-            const int w = ftxui::string_width(shown);
-            if (used > 0 && used + w > inner) put();
-            row += shown;
-            used += w;
+            if (source_line.size() >= kMaxCodeLine) cut = true;
+            for (const std::string& glyph : ftxui::Utf8ToGlyphs(source_line)) {
+                if (glyph.empty()) continue;
+                const int w = ftxui::string_width(glyph);
+                if (used > 0 && used + w > inner) put();
+                row += glyph;
+                used += w;
+            }
+            put();
         }
-        put();
         if (boxed) emit({{"╰" + repeat("─", room() - 2) + "╯", kDim, ""}});
+        if ((cut || full()) && header < lines.size()) {  // blank the button out
+            for (Span& s : lines[header]) {
+                if (s.copy.empty()) continue;
+                s.text.assign(s.text.size(), ' ');
+                s.copy.clear();
+            }
+        }
+        if (cut) emit({{"[cut off: line too long to show]", kDim, ""}});
     }
 
     void table_block() {
@@ -492,14 +561,14 @@ struct Layout {
             if (*widest <= 1) break;
             --*widest;
         }
-        for (std::size_t r = 0; r < table.size(); ++r) {
+        for (std::size_t r = 0; r < table.size() && !full(); ++r) {
             std::vector<std::vector<Line>> wrapped(columns);
             std::size_t height = 1;
             for (std::size_t c = 0; c < columns; ++c) {
-                if (c < table[r].size()) wrapped[c] = wrap(table[r][c].text, widths[c]);
+                if (c < table[r].size()) wrapped[c] = wrap(table[r][c].text, widths[c], left());
                 height = std::max(height, wrapped[c].size());
             }
-            for (std::size_t h = 0; h < height; ++h) {
+            for (std::size_t h = 0; h < height && !full(); ++h) {
                 Line line;
                 for (std::size_t c = 0; c < columns; ++c) {
                     if (c) add(line, " │ ", kDim, "");
@@ -602,13 +671,18 @@ int enter_block(MD_BLOCKTYPE type, void* detail, void* user) {
             l.in_table = true;
             l.table.clear();
             l.header_rows = 0;
+            l.cells = 0;
+            l.skip_row = false;
             break;
         case MD_BLOCK_TR:
-            l.table.emplace_back();
+            l.skip_row = l.cells >= kMaxCells;
+            if (!l.skip_row) l.table.emplace_back();
             break;
         case MD_BLOCK_TH:
         case MD_BLOCK_TD:
             if (type == MD_BLOCK_TH) l.block_style = kBold;
+            if (l.skip_row) break;
+            ++l.cells;
             l.table.back().push_back({{}, static_cast<MD_BLOCK_TD_DETAIL*>(detail)->align});
             break;
         case MD_BLOCK_FOOTNOTE_DEF: {
@@ -663,6 +737,7 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
         case MD_BLOCK_TABLE:
             l.gap();
             l.table_block();
+            if (l.skip_row) l.emit({{"[cut off: table too long to show]", kDim, ""}});
             l.in_table = false;
             l.gap_wanted = true;
             break;
@@ -671,7 +746,7 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
             break;
         case MD_BLOCK_TH:
         case MD_BLOCK_TD:
-            l.table.back().back().text = std::move(l.text);
+            if (!l.skip_row) l.table.back().back().text = std::move(l.text);
             l.text.clear();
             l.block_style = 0;
             break;
@@ -695,6 +770,7 @@ int enter_span(MD_SPANTYPE type, void* detail, void* user) {
             url.erase(std::remove_if(url.begin(), url.end(),
                                      [](char c) { return c == '\n' || c == '\t'; }),
                       url.end());
+            if (url.size() > 2048) url.clear();  // it is copied into every line of the link
             l.urls.push_back(url);
             break;
         }
@@ -781,9 +857,24 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR* data, MD_SIZE size, void* user) {
 
 bool read_document(const std::string& path, std::string& out, std::string& error) {
     constexpr std::size_t kMaxDocument = 10 << 20;
-    std::FILE* file = std::fopen(path.c_str(), "rb");
+    // non-blocking, so that a named pipe nobody writes to cannot hang the open; then no
+    // devices: /dev/tty would wait for typing, and a repository can hold a link to it
+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY);
+    std::FILE* file = nullptr;
+    struct stat info {};
     std::string content;
-    if (file) {  // counted while reading: a pipe or a device has no size to ask for
+    bool ready = fd >= 0 && fstat(fd, &info) == 0 &&
+                 (S_ISREG(info.st_mode) || S_ISFIFO(info.st_mode));
+    if (ready && S_ISFIFO(info.st_mode)) {
+        char first;
+        const ssize_t n = read(fd, &first, 1);  // 0: nobody is writing, or not yet
+        if (n == 1) content += first;
+        pollfd wait{fd, POLLIN, 0};
+        if (n == 0) ready = poll(&wait, 1, 5000) > 0;
+    }
+    if (ready && fcntl(fd, F_SETFL, O_RDONLY) == 0) file = fdopen(fd, "rb");
+    if (!file && fd >= 0) close(fd);
+    if (file) {  // counted while reading: a pipe has no size to ask for
         char chunk[65536];
         for (std::size_t n; content.size() <= kMaxDocument &&
                             (n = std::fread(chunk, 1, sizeof chunk, file)) > 0;) {
@@ -819,5 +910,6 @@ std::vector<Line> layout_markdown(const std::string& source, int width,
     parser.text = on_text;
     md_parse(source.data(), static_cast<MD_SIZE>(source.size()), &parser, &layout);
     layout.flush();
+    if (layout.full()) layout.lines.push_back({{"[cut off: too long to show]", kDim, ""}});
     return std::move(layout.lines);
 }
