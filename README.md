@@ -20,7 +20,7 @@ sudo apt install build-essential cmake git pkg-config \
     libcairo2-dev libpango1.0-dev libfontconfig-dev libwebp-dev libtiff-dev
 sudo apt install libavif-dev        # optional: AVIF images
 
-git clone <this repository> ttymd && cd ttymd
+git clone https://github.com/rohanakode490/ttymd.git && cd ttymd
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local
 cmake --build build -j
 ctest --test-dir build              # optional: run the tests
