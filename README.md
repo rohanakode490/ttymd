@@ -5,7 +5,7 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 - **Follows your window.** Text re-wraps to the terminal width when you resize it. There is no fixed width.
 - **Images inline.** PNG, JPG, GIF, BMP, WebP, TIFF, SVG and AVIF, drawn where they appear in the text and scrolling with it. In terminals that speak the Kitty graphics protocol they are real pixels; elsewhere they are coloured blocks.
 - **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures where the terminal can show images, and drawn as 2D text everywhere else (stacked fractions, roots, sums with limits, matrices, `cases`). Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
-- **Mermaid diagrams** are drawn as pictures when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed and the terminal can show images. Otherwise, flowcharts are drawn with text characters when [`mermaid-ascii`](https://github.com/AlexanderGrooff/mermaid-ascii) is installed. Anything else shows as code.
+- **Mermaid diagrams** are drawn as pictures when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed and the terminal can show images. Otherwise, flowcharts are drawn with box characters by `ttymd` itself, with nothing to install. Anything else shows as code.
 - **Copy buttons.** Every code block has a `[ copy ]` button, and `c` copies the first block on screen. You get the code only, never the box around it.
 - **Plain headings.** No `#` characters, just styling.
 - **Safe on untrusted files.** Control characters are stripped, nothing is fetched from the network, and no document can run a command. See [SECURITY.md](SECURITY.md).
@@ -32,7 +32,7 @@ ttymd sample/README.md
 
 The first configure downloads its dependencies (FTXUI, MD4C, MicroTeX, lunasvg, stb) from GitHub at pinned versions, so it needs network access. Choose the install prefix when you configure, not when you install: the math font location is built into the program.
 
-For diagrams (both optional): `cargo install mermaid-rs-renderer --locked` draws them as pictures, and `go install github.com/AlexanderGrooff/mermaid-ascii@1.6.2` draws flowcharts as text in any terminal. Go installs to `~/go/bin`, which needs to be on your `PATH`.
+Optional: `cargo install mermaid-rs-renderer --locked` draws Mermaid diagrams as pictures.
 
 ## Using it
 
@@ -104,7 +104,12 @@ This lets programs in a pane send instructions straight to your terminal. That i
 - Block-character images are recognisable, not sharp. Each cell is split into six parts with two colours, and small pictures are drawn at up to twice their size. If your font shows junk instead of pictures, run `TTYMD_HALF_BLOCKS=1 ttymd FILE.md` for simpler, coarser blocks. Formulas in a terminal without the Kitty protocol are shown as symbols.
 - GIF and WebP animation shows the first frame. Images inside table cells, and remote images, show their alt text.
 - Mermaid pictures come from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.
-- Text diagrams cover flowcharts only, up to 100 arrows. Every node is a box, styling is ignored, and a diagram that uses other syntax or is wider than the window shows as code.
+- Text diagrams cover flowcharts only. Every node is a box and styling is ignored. A diagram shows as code when it is wider than the window or has:
+  - more than 4,000 bytes, 100 arrows, 200 nodes or 20 subgraphs;
+  - an arrow other than `-->`, `---`, `-.->`, `==>` and `<-->` (so no `-.-`, `===`, `<==>`, `--o`, `--x` or longer ones such as `--->`), or an arrow to a subgraph;
+  - `[ ] { } | " ; &`, `--`, `==`, `-.`, `.-` or `:::` inside a label, or invisible characters;
+  - punctuation other than `_` and `-` in a subgraph title, two subgraphs with one id, an empty subgraph, or a `direction` in a subgraph that differs from the chart's;
+  - a node named `end`, `subgraph`, `style`, `class`, `classDef`, `linkStyle` or `click`, or two arrows from one node to itself.
 - There is no search yet.
 
 ## More

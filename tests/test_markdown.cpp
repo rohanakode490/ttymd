@@ -473,7 +473,7 @@ int main() {
             assert(src == "graph LR\n A-->B\n" && max_cols == 38);
             return std::vector<std::string>{"[A]->[B]\x1b[31m"};
         });
-        assert(drawn == "  [A]->[B][31m\n");  // no control characters from the program
+        assert(drawn == "  [A]->[B][31m\n");  // no control characters from a drawer
         assert(text_of([](const std::string&, int) { return std::vector<std::string>{}; })
                    .find("A-->B") != std::string::npos);
         assert(text_of([](const std::string&, int) {
