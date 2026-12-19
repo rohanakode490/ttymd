@@ -141,6 +141,13 @@ public:
         return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows, term_.kitty ? 1 : 2);
     }
 
+    // A diagram as text, for when it cannot be a picture.
+    std::vector<std::string> diagram_text(const std::string& source, int max_cols) {
+        const auto [at, is_new] = drawn_.try_emplace({source, max_cols});
+        if (is_new) time_.run([&] { at->second = draw_diagram_text(source, max_cols); });
+        return at->second;
+    }
+
     // Light ink for a dark terminal (the usual one), dark ink for a light one.
     bool dark = true;
 
@@ -183,6 +190,7 @@ public:
     void reload() {
         forget();
         loaded_.clear();
+        drawn_.clear();
         problem_.clear();
         formula_failures_ = diagram_failures_ = 0;
         left_ = kPictureBytes;
@@ -268,6 +276,7 @@ private:
     TimeBudget time_{kRenderTime};
     std::string problem_;
     std::map<std::string, Bitmap> loaded_;
+    std::map<std::pair<std::string, int>, std::vector<std::string>> drawn_;
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
 };
 
@@ -335,7 +344,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!isatty(STDOUT_FILENO)) {  // piped: plain text, no escape codes
-        for (const Line& line : layout_markdown(source, 80)) {
+        for (const Line& line : layout_markdown(source, 80, {}, draw_diagram_text)) {
             for (const Span& s : line) std::cout << s.text;
             std::cout << '\n';
         }
@@ -351,6 +360,9 @@ int main(int argc, char** argv) {
     pictures.dark = !light && theme_name != "catppuccin-latte";
     const auto sizer = [&](const std::string& src, int max_cols, int width_px) {
         return pictures.size(src, max_cols, width_px);
+    };
+    const auto diagrams = [&](const std::string& src, int max_cols) {
+        return pictures.diagram_text(src, max_cols);
     };
     std::vector<Line> lines;
     int width = 0, offset = 0;
@@ -373,7 +385,7 @@ int main(int argc, char** argv) {
             width = columns;
             stale = false;
             pictures.forget();
-            lines = layout_markdown(source, width, sizer);
+            lines = layout_markdown(source, width, sizer, diagrams);
             if (!pictures.problem().empty()) status = pictures.problem();
             // after a resize, stay at roughly the same place in the document
             if (before && resized) offset = static_cast<int>(offset * lines.size() / before);
