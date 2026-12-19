@@ -47,24 +47,46 @@ void command(std::string& out, const std::string& body, bool tmux) {
     if (tmux) out += "\x1b\\";
 }
 
-// Average of the pixels that fall in sample (x, y) of a w x h grid.
+// Average over the area of sample (x, y) of a w x h grid; a pixel partly inside counts in part,
+// so a grid that does not divide the picture, or is finer than it, neither shifts nor drops pixels.
 Rgb sample(const Image& img, int x, int y, int w, int h) {
-    const int x0 = static_cast<long>(x) * img.width / w;
-    const int y0 = static_cast<long>(y) * img.height / h;
-    const int x1 = std::max(x0 + 1, static_cast<int>(static_cast<long>(x + 1) * img.width / w));
-    const int y1 = std::max(y0 + 1, static_cast<int>(static_cast<long>(y + 1) * img.height / h));
-    long r = 0, g = 0, b = 0, a = 0;
-    for (int py = y0; py < y1; ++py) {
-        for (int px = x0; px < x1; ++px) {
-            const std::uint8_t* p = img.rgba + (static_cast<std::size_t>(py) * img.width + px) * 4;
-            r += p[0] * p[3];
-            g += p[1] * p[3];
-            b += p[2] * p[3];
-            a += p[3];
+    // edges in units of 1/w and 1/h of a pixel, which keeps them whole numbers
+    const long long left = static_cast<long long>(x) * img.width, right = left + img.width;
+    const long long top = static_cast<long long>(y) * img.height, bottom = top + img.height;
+    const long long first = left / w, last = (right - 1) / w;
+    long long r = 0, g = 0, b = 0, a = 0;
+    for (long long py = top / h; py * h < bottom; ++py) {
+        const long long tall = std::min((py + 1) * h, bottom) - std::max(py * h, top);
+        const std::uint8_t* line = img.rgba + py * img.width * 4;
+        const auto add = [&](long long px, long long weight) {
+            const std::uint8_t* p = line + px * 4;
+            weight *= p[3];
+            r += p[0] * weight;
+            g += p[1] * weight;
+            b += p[2] * weight;
+            a += weight;
+        };
+        add(first, tall * (std::min((first + 1) * w, right) - left));
+        if (last == first) continue;
+        add(last, tall * (right - last * w));
+        // the whole pixels between, which are nearly all of them in a large picture: one row
+        // of at most 60000 of them fits in 32 bits, and this loop is the hot one
+        std::uint32_t rs = 0, gs = 0, bs = 0, as = 0;
+        for (const std::uint8_t* p = line + (first + 1) * 4; p < line + last * 4; p += 4) {
+            rs += p[0] * p[3];
+            gs += p[1] * p[3];
+            bs += p[2] * p[3];
+            as += p[3];
         }
+        const long long weight = tall * w;
+        r += rs * weight;
+        g += gs * weight;
+        b += bs * weight;
+        a += as * weight;
     }
-    if (a < 128L * (x1 - x0) * (y1 - y0)) return {0, 0, 0, false};
-    return {static_cast<int>(r / a), static_cast<int>(g / a), static_cast<int>(b / a), true};
+    if (a < 128LL * img.width * img.height) return {0, 0, 0, false};
+    return {static_cast<int>((r + a / 2) / a), static_cast<int>((g + a / 2) / a),
+            static_cast<int>((b + a / 2) / a), true};
 }
 
 }  // namespace
@@ -195,25 +217,30 @@ BlockCell block_cell(const Image& img, Size size, int col, int row) {
     for (int i = 0; i < 6; ++i) {
         part[i] = sample(img, col * 2 + i % 2, row * 3 + i / 2, size.cols * 2, size.rows * 3);
     }
-    const auto distance = [](const Rgb& a, const Rgb& b) {
-        return (a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b);
-    };
     int shown = 0;
     for (int i = 0; i < 6; ++i) shown |= part[i].visible << i;
 
-    // A cell has two colours. With clear parts one of them is the background; otherwise
-    // split the parts around the two that differ most.
+    // A cell has two colours. With clear parts one of them is the background; otherwise take
+    // the split with the least colour error: the one with the largest |sum|^2 / count over
+    // both groups (times 60, to stay in integers). Part 0 is always in the first group, and
+    // the unsplit cell is tried first, so a flat cell stays whole.
     int mask = shown;
     if (shown == 63) {
-        int a = 0, b = 0;
-        for (int i = 0; i < 6; ++i) {
-            for (int j = i + 1; j < 6; ++j) {
-                if (distance(part[i], part[j]) > distance(part[a], part[b])) a = i, b = j;
-            }
+        // sums of every subset of the parts, each from a smaller one
+        int r[64] = {}, g[64] = {}, b[64] = {}, count[64] = {};
+        for (int set = 1; set < 64; ++set) {
+            const int i = __builtin_ctz(set), rest = set & (set - 1);
+            r[set] = r[rest] + part[i].r, g[set] = g[rest] + part[i].g;
+            b[set] = b[rest] + part[i].b, count[set] = count[rest] + 1;
         }
-        if (distance(part[0], part[b]) < distance(part[0], part[a])) std::swap(a, b);
-        for (int i = 0; i < 6; ++i) {
-            if (distance(part[i], part[b]) < distance(part[i], part[a])) mask &= ~(1 << i);
+        constexpr int share[] = {0, 60, 30, 20, 15, 12, 10};  // 60 / count
+        const auto value = [&](int set) {
+            return (r[set] * r[set] + g[set] * g[set] + b[set] * b[set]) * share[count[set]];
+        };
+        int best = -1;
+        for (int split = 63; split > 0; split -= 2) {
+            const int score = value(split) + value(63 - split);
+            if (score > best) best = score, mask = split;
         }
     }
     if (mask == 0) return {' ', none, none};
@@ -223,7 +250,7 @@ BlockCell block_cell(const Image& img, Size size, int col, int row) {
         for (int i = 0; i < 6; ++i) {
             if (which & (1 << i)) r += part[i].r, g += part[i].g, b += part[i].b, ++n;
         }
-        return n ? Rgb{r / n, g / n, b / n, true} : none;
+        return n ? Rgb{(r + n / 2) / n, (g + n / 2) / n, (b + n / 2) / n, true} : none;
     };
     // Unicode numbers the six-part characters by mask, leaving out the three that the older
     // block characters already cover.
