@@ -37,7 +37,8 @@ constexpr const char* kUsage =
     "  --theme  terminal (default: your terminal's colours), catppuccin-mocha,\n"
     "           catppuccin-latte or gruvbox-dark\n"
     "without real pictures, TTYMD_HALF_BLOCKS=1 helps fonts that show junk for them\n"
-    "keys: j/k scroll, space/b page, g/G top/end, c copy code, r reload, q quit";
+    "keys: j/k scroll, space/b page, g/G top/end, c copy code, t open/close sections,\n"
+    "      r reload, q quit";
 
 constexpr int kMargin = 4;  // columns left free on each side
 
@@ -111,10 +112,10 @@ Element span_element(const Span& s, const Theme& theme) {
     return e;
 }
 
-// A copy button as last drawn: where it is and what it copies.
-struct CopyButton {
+// Something to click as last drawn: a copy button or the summary of a <details> section.
+struct Clickable {
     Box box;
-    const std::string* code;
+    const Span* span;
 };
 
 // The document's pictures: loaded once, and sent to Kitty when first seen at a size.
@@ -280,7 +281,7 @@ private:
     std::map<std::tuple<std::string, int, int>, std::uint32_t> sent_;
 };
 
-Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures& pictures,
+Element line_element(const Line& line, std::deque<Clickable>& buttons, Pictures& pictures,
                      const Theme& theme) {
     if (line.empty()) return text("");  // an empty row still takes a row
     Elements parts;
@@ -291,8 +292,8 @@ Element line_element(const Line& line, std::deque<CopyButton>& buttons, Pictures
             continue;
         }
         Element e = span_element(s, theme);
-        if (!s.copy.empty()) {
-            buttons.push_back({{}, &s.copy});  // a deque never moves what reflect() points at
+        if (!s.copy.empty() || s.fold) {
+            buttons.push_back({{}, &s});  // a deque never moves what reflect() points at
             e = e | reflect(buttons.back().box);
         }
         parts.push_back(std::move(e));
@@ -367,7 +368,17 @@ int main(int argc, char** argv) {
     std::vector<Line> lines;
     int width = 0, offset = 0;
     bool stale = true;  // the layout needs to be redone
-    std::deque<CopyButton> buttons;
+    std::deque<Clickable> buttons;
+    // <details> sections: what a click chose for one, or t for all of them
+    std::map<int, bool> chosen;
+    std::optional<bool> all_open;
+    bool has_folds = false;
+    bool refolded = false;  // t changes what is above the screen
+    const auto folds = [&](int id, bool open) {
+        has_folds = true;
+        const auto at = chosen.find(id);
+        return at != chosen.end() ? at->second : all_open.value_or(open);
+    };
     std::string status;
     const auto copy = [&](const std::string& code) {
         const auto count = std::count(code.begin(), code.end(), '\n') + 1;
@@ -380,13 +391,17 @@ int main(int argc, char** argv) {
         const int height = std::max(1, screen.dimy() - 1);
         const int columns = std::max(1, screen.dimx() - 2 * kMargin);
         if (stale || columns != width) {
-            const std::size_t before = lines.size();
+            const std::vector<Line> old = std::move(lines);
+            const std::size_t before = old.size();
             const bool resized = columns != width;
             width = columns;
             stale = false;
-            pictures.forget();
-            lines = layout_markdown(source, width, sizer, diagrams);
+            if (resized) pictures.forget();  // a section toggled keeps the pictures' sizes
+            has_folds = false;
+            lines = layout_markdown(source, width, sizer, diagrams, folds);
             if (!pictures.problem().empty()) status = pictures.problem();
+            if (refolded) offset = keep_place(old, offset, lines);
+            refolded = false;
             // after a resize, stay at roughly the same place in the document
             if (before && resized) offset = static_cast<int>(offset * lines.size() / before);
         }
@@ -400,7 +415,8 @@ int main(int argc, char** argv) {
                                     line_element(lines[i], buttons, pictures, theme)}));
         }
         const int percent = last ? offset * 100 / last : 100;
-        const std::string help = "j/k scroll  space page  c copy  r reload  q quit";
+        const std::string help = std::string("j/k scroll  space page  c copy  ") +
+                                 (has_folds ? "t toggle  " : "") + "r reload  q quit";
         return vbox({vbox(std::move(visible)) | flex,
                      text(" " + std::to_string(percent) + "%  " +
                           (status.empty() ? help : status)) |
@@ -413,9 +429,15 @@ int main(int argc, char** argv) {
         if (event.is_mouse()) {
             const Mouse& mouse = event.mouse();
             if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed) {
-                for (const CopyButton& b : buttons) {
+                for (const Clickable& b : buttons) {
                     if (!b.box.Contain(mouse.x, mouse.y)) continue;
-                    copy(*b.code);
+                    if (b.span->fold) {
+                        chosen[b.span->fold] = !b.span->open;
+                        stale = true;
+                        status.clear();
+                    } else {
+                        copy(b.span->copy);
+                    }
                     return true;
                 }
             }
@@ -428,8 +450,25 @@ int main(int argc, char** argv) {
         if (event == Event::PageUp || event == Event::Character('b')) step = -page_step;
         if (event == Event::Home || event == Event::Character('g')) step = -offset;
         if (event == Event::End || event == Event::Character('G')) step = lines.size();
-        if (event == Event::Character('c') && !buttons.empty()) {
-            copy(*buttons.front().code);  // the first code block on screen
+        if (event == Event::Character('c')) {
+            for (const Clickable& b : buttons) {
+                if (b.span->copy.empty()) continue;
+                copy(b.span->copy);  // the first code block on screen
+                return true;
+            }
+        }
+        if (event == Event::Character('t') && has_folds) {
+            // open everything if anything on the page is closed
+            all_open = false;
+            for (const Line& line : lines) {
+                for (const Span& s : line) {
+                    if (s.fold && !s.open) all_open = true;
+                }
+            }
+            refolded = true;
+            chosen.clear();
+            stale = true;
+            status.clear();
             return true;
         }
         if (step) {

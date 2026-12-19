@@ -66,7 +66,7 @@ with open(os.path.join(work, "code.md"), "w") as f:
     f.write("```py\ndef f():  # why\n```\n")
 
 
-def screen_of(args, doc="code.md"):
+def screen_of(args, doc="code.md", keys=b""):
     pid, tty = pty.fork()
     if pid == 0:
         env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "PATH": "/usr/bin:/bin",
@@ -74,7 +74,7 @@ def screen_of(args, doc="code.md"):
         os.chdir(work)
         os.execve(ttymd, [ttymd] + args + [doc], env)
     fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 1000, 800))
-    out, quitting, end = b"", False, time.time() + 20
+    out, quitting, end, mark = b"", False, time.time() + 20, 0
     while time.time() < end:
         if not select.select([tty], [], [], 0.1)[0]:
             continue
@@ -87,7 +87,11 @@ def screen_of(args, doc="code.md"):
         out += chunk
         if b"\x1b[6n" in chunk:
             os.write(tty, b"\x1b[1;1R")
-        if b"q quit" in out and not quitting:
+        if b"q quit" in out and keys:
+            os.write(tty, keys)
+            keys, mark = b"", len(out)
+            continue
+        if b"q quit" in out[mark:] and not quitting:
             quitting = True
             os.write(tty, b"q")
     assert os.waitpid(pid, 0)[1] == 0 and quitting, out
@@ -114,5 +118,11 @@ with open(os.path.join(work, "white.md"), "w") as f:
     f.write("![w](white.png)\n")
 blocks = screen_of([], "white.md")
 assert "\u2588".encode() * 20 in blocks and "\u2588".encode() * 21 not in blocks, blocks
+# a closed section shows only its summary until t, or a click on it
+with open(os.path.join(work, "fold.md"), "w") as f:
+    f.write("<details>\n<summary>Summary</summary>\n\nsecretword\n\n</details>\n")
+assert b"secretword" not in screen_of([], "fold.md")
+assert b"secretword" in screen_of([], "fold.md", b"t")
+assert b"secretword" in screen_of([], "fold.md", b"\x1b[<0;6;1M\x1b[<0;6;1m")
 shutil.rmtree(work)
 print("PASS")

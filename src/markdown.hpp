@@ -31,6 +31,9 @@ struct Span {
     unsigned style = 0;
     std::string url;   // set for links
     std::string copy;  // set for a copy button: the text it copies
+    int fold = 0;      // set for the summary line of a <details> section: its number
+    bool open = false;  // and whether that section is shown
+    int rows = 0;      // and how many lines of it follow
     // set for one row of an image: its source; `text` is then blanks as wide as the picture
     std::string image;
     int image_row = 0, image_rows = 0;
@@ -51,6 +54,14 @@ using ImageSizer = std::function<Size(const std::string& src, int max_cols, int 
 using DiagramDrawer =
     std::function<std::vector<std::string>(const std::string& source, int max_cols)>;
 
+// Whether <details> section number `id` (from 1, in document order) is shown; `open` is what
+// the document asks for. Without one every section is shown, so that no text goes missing.
+using FoldState = std::function<bool(int id, bool open)>;
+
+// Where to scroll after sections opened or closed, so that the line `top` of `before` stays
+// put; if it is gone, the summary that now hides it.
+int keep_place(const std::vector<Line>& before, int top, const std::vector<Line>& after);
+
 // Reads a document of at most 10 MB. On failure `out` is untouched and `error` says why.
 bool read_document(const std::string& path, std::string& out, std::string& error);
 
@@ -60,4 +71,5 @@ std::string clean_for_display(const std::string& text);
 // Markdown as screen lines wrapped to `width` cells. Without a sizer images show as alt text.
 std::vector<Line> layout_markdown(const std::string& source, int width,
                                   const ImageSizer& images = {},
-                                  const DiagramDrawer& diagrams = {});
+                                  const DiagramDrawer& diagrams = {},
+                                  const FoldState& folds = {});

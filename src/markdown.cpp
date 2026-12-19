@@ -12,7 +12,9 @@
 #include <cctype>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <numeric>
+#include <sstream>
 
 #include <ftxui/screen/string.hpp>
 
@@ -104,12 +106,35 @@ std::string html_attribute(const std::string& tag, const std::string& name) {
 }
 
 // Raw HTML as the words before an image, then that image; the last piece has no image.
+enum class Tag { none, details, end_details, summary, end_summary };
+
 struct Piece {
     std::string words;
     bool image = false;
+    Tag tag = Tag::none;
+    bool open = false;  // of <details>
     std::string src, alt;
     int width_px = 0;
 };
+
+// Which of the folding tags this is, given without its '>'.
+std::pair<Tag, bool> fold_tag(std::string body) {
+    for (char& ch : body) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const auto is = [&](const std::string& name) {
+        return body.rfind(name, 0) == 0 &&
+               (body.size() == name.size() || body[name.size()] == '/' ||
+                std::isspace(static_cast<unsigned char>(body[name.size()])));
+    };
+    if (is("</details")) return {Tag::end_details, false};
+    if (is("<summary")) return {Tag::summary, false};
+    if (is("</summary")) return {Tag::end_summary, false};
+    if (!is("<details")) return {Tag::none, false};
+    std::istringstream words(body);
+    for (std::string word; words >> word;) {
+        if (word == "open" || word.rfind("open=", 0) == 0) return {Tag::details, true};
+    }
+    return {Tag::details, false};
+}
 
 // Keeps the words, picks out the images, drops other tags and comments.
 std::vector<Piece> read_html(const std::string& html) {
@@ -140,6 +165,10 @@ std::vector<Piece> read_html(const std::string& html) {
             if (width.find('%') == std::string::npos) {
                 piece.width_px = std::clamp<long>(std::strtol(width.c_str(), nullptr, 10), 0, 10000);
             }
+            out.emplace_back();
+        } else if (const auto [kind, open] = fold_tag(body); kind != Tag::none) {
+            out.back().tag = kind;
+            out.back().open = open;
             out.emplace_back();
         } else if (body.rfind("<br", 0) == 0) {
             out.back().words += '\n';
@@ -242,6 +271,20 @@ struct Prefix {
     bool used = false;
 };
 
+// A <details> section being laid out.
+struct Fold {
+    std::size_t depth;   // prefixes around it
+    std::size_t header;  // its summary line
+    std::size_t from;    // where the hidden part starts
+    int id;
+    bool open;
+    bool named = false;    // it has had its <summary>
+    bool pending = false;  // whose end has not come yet: hide nothing
+};
+
+// Sections deeper than this are not folded: every level costs every line some work.
+constexpr std::size_t kMaxFolds = 16;
+
 struct Cell {
     Line text;
     MD_ALIGN align = MD_ALIGN_DEFAULT;
@@ -273,6 +316,11 @@ struct Layout {
     std::string lang;  // of the code block being collected
     ImageSizer images;
     DiagramDrawer diagrams;
+    FoldState fold_state;
+    std::vector<Fold> folds;  // open sections, innermost last
+    int fold_count = 0, unfolded = 0;  // `unfolded`: nested past kMaxFolds
+    bool in_summary = false;  // only ever within one HTML block
+    std::string summary;
     std::string src, alt;  // of the Markdown image being read
     int in_image = 0;
     bool in_table = false;
@@ -330,7 +378,7 @@ struct Layout {
     void emit(const Line& content) {
         Line line = prefix();
         for (const Span& s : content) {
-            if (s.copy.empty() && s.image.empty()) {
+            if (s.copy.empty() && s.image.empty() && !s.fold) {
                 add(line, s.text, s.style, s.url);
             } else {
                 line.push_back(s);
@@ -489,7 +537,9 @@ struct Layout {
     }
 
     void html(const std::string& source_html, bool block) {
-        for (Piece& piece : read_html(source_html)) {
+        const std::vector<Piece> pieces = read_html(source_html);
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const Piece& piece = pieces[i];
             std::string words = piece.words;
             if (block) {  // line breaks in the source are only spacing
                 const auto first = words.find_first_not_of(" \n\t");
@@ -498,10 +548,140 @@ struct Layout {
                             : words.substr(first, words.find_last_not_of(" \n\t") - first + 1);
                 std::replace(words.begin(), words.end(), '\n', ' ');
             }
-            say(words);
-            if (piece.image) image(piece.src, piece.alt, piece.width_px);
+            if (in_summary) {
+                summary += words + ' ' + (piece.image ? piece.alt : "");
+            } else {
+                say(words);
+                if (piece.image) image(piece.src, piece.alt, piece.width_px);
+            }
+            // a tag inside a paragraph is dropped, as before
+            if (block) fold(piece, piece.tag == Tag::summary && closes(pieces, i));
         }
         if (block) flush();
+    }
+
+    // The section at the top of the stack is one whose prefix is the innermost.
+    bool fold_on_top() const {
+        return !folds.empty() && folds.back().depth + 1 == prefixes.size();
+    }
+
+    // Whether the next folding tag after `at` ends the summary that starts there.
+    static bool closes(const std::vector<Piece>& pieces, std::size_t at) {
+        for (std::size_t i = at + 1; i < pieces.size(); ++i) {
+            if (pieces[i].tag != Tag::none) return pieces[i].tag == Tag::end_summary;
+        }
+        return false;
+    }
+
+    // Only a summary closed in its own HTML block names a section. Any other stays ordinary
+    // text, in sight: nothing a document says may vanish because a tag is wrong.
+    void fold(const Piece& piece, bool closed) {
+        if (piece.tag == Tag::details) {
+            flush();
+            if (folds.size() >= kMaxFolds) {
+                ++unfolded;
+                return;
+            }
+            gap();
+            const int id = ++fold_count;
+            const bool open = !fold_state || fold_state(id, piece.open);
+            const std::size_t header = lines.size();
+            Span title{"", kBold, "", ""};
+            title.fold = id;
+            title.open = open;
+            emit({title});
+            folds.push_back({prefixes.size(), header, header + 1, id, open});
+            prefixes.push_back({"  ", "  "});
+            name_fold("");
+            gap_wanted = false;
+        } else if (piece.tag == Tag::summary) {
+            flush();
+            if (unfolded || !fold_on_top() || folds.back().named) return;
+            folds.back().named = true;
+            folds.back().pending = !closed;
+            in_summary = closed;
+            summary.clear();
+        } else if (piece.tag == Tag::end_summary) {
+            if (in_summary) {
+                in_summary = false;
+                if (!name_fold(summary)) {  // cut short: write it out in full as well
+                    say(summary);
+                    flush();
+                    folds.back().from = lines.size();
+                }
+            } else if (!unfolded && fold_on_top() && folds.back().pending) {
+                flush();  // Markdown between the tags: it stays in sight
+                folds.back().pending = false;
+                folds.back().from = lines.size();
+                gap_wanted = true;
+            } else {
+                flush();  // a summary that names nothing still ends its line
+            }
+        } else if (piece.tag == Tag::end_details) {
+            flush();
+            if (unfolded > 0) {
+                --unfolded;
+            } else if (fold_on_top()) {
+                const Fold done = folds.back();
+                if (done.pending) show_fold();
+                folds.pop_back();
+                prefixes.pop_back();
+                if (!done.open && !done.pending && done.from < lines.size()) lines.resize(done.from);
+                count_rows(done);
+                gap_wanted = true;
+            }
+        }
+    }
+
+    void count_rows(const Fold& done) {
+        if (done.header >= lines.size()) return;
+        lines[done.header].back().rows = static_cast<int>(lines.size() - done.header - 1);
+    }
+
+    // The section turns out to hide nothing: its marker must say so.
+    void show_fold() {
+        const Fold& last = folds.back();
+        if (last.open || last.header >= lines.size()) return;
+        Span& span = lines[last.header].back();
+        span.text.replace(0, std::string("▸").size(), "▾");
+        span.open = true;
+    }
+
+    // Writes the title into the section's summary line. False if it had to be cut to one row.
+    bool name_fold(const std::string& words) {
+        if (folds.empty() || folds.back().header >= lines.size()) return true;
+        Span& span = lines[folds.back().header].back();
+        std::string title;
+        std::istringstream in(clean(words));
+        for (std::string word; in >> word;) title += (title.empty() ? "" : " ") + word;
+        if (title.empty()) title = "Details";
+        const int room_left = std::max(1, width - width_of(lines[folds.back().header]) +
+                                              ftxui::string_width(span.text) - 2);
+        const bool fits = ftxui::string_width(title) <= room_left;
+        std::string shown = title;
+        if (!fits) {
+            shown.clear();
+            int used = 1;  // for the ellipsis
+            for (const std::string& glyph : ftxui::Utf8ToGlyphs(title)) {
+                used += ftxui::string_width(glyph);
+                if (used > room_left) break;
+                shown += glyph;
+            }
+            shown += "…";
+        }
+        span.text = (folds.back().open ? "▾ " : "▸ ") + shown;
+        return fits;
+    }
+
+    // A container that ends takes the sections opened inside it, shown as they are.
+    void end_folds() {
+        while (fold_on_top()) {
+            flush();
+            show_fold();
+            count_rows(folds.back());
+            folds.pop_back();
+            prefixes.pop_back();
+        }
     }
 
     // MD4C reports a code line's leading tabs as spaces, which would break a pasted Makefile.
@@ -744,6 +924,7 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
         case MD_BLOCK_ADMONITION:
         case MD_BLOCK_FOOTNOTE_DEF:
             l.flush();
+            l.end_folds();
             l.prefixes.pop_back();
             l.gap_wanted = true;
             break;
@@ -756,6 +937,7 @@ int leave_block(MD_BLOCKTYPE type, void*, void* user) {
             break;
         case MD_BLOCK_LI:
             l.flush();
+            l.end_folds();
             if (!l.prefixes.back().used) l.emit({});  // empty item still shows its mark
             l.prefixes.pop_back();
             break;
@@ -932,11 +1114,45 @@ bool read_document(const std::string& path, std::string& out, std::string& error
 
 std::string clean_for_display(const std::string& text) { return clean(text); }
 
+int keep_place(const std::vector<Line>& before, int top, const std::vector<Line>& after) {
+    // where each section starts and ends, by line: {section, 0 or 1}
+    using Marks = std::map<std::pair<int, int>, int>;
+    const auto marks = [](const std::vector<Line>& lines) {
+        Marks out;
+        for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+            for (const Span& s : lines[i]) {
+                if (!s.fold) continue;
+                out[{s.fold, 0}] = i;
+                out[{s.fold, 1}] = i + s.rows + 1;
+            }
+        }
+        return out;
+    };
+    const Marks was = marks(before), now = marks(after);
+    // hold on to the last start or end at or above the top line that is still there
+    int held = -1, place = top, latest = -1;
+    for (const auto& [mark, at] : was) {
+        if (at > top) continue;
+        latest = std::max(latest, at);
+        const auto found = now.find(mark);
+        if (found != now.end() && at >= held) held = at, place = found->second;
+    }
+    if (held < 0) return top;
+    if (held < latest) return place;  // what the top line was in is gone
+    int to = place + (top - held);
+    for (const auto& [mark, at] : now) {
+        if (at > place && to >= at) to = at - 1;  // do not run past the next one
+    }
+    return to;
+}
+
 std::vector<Line> layout_markdown(const std::string& source, int width,
-                                  const ImageSizer& images, const DiagramDrawer& diagrams) {
+                                  const ImageSizer& images, const DiagramDrawer& diagrams,
+                                  const FoldState& folds) {
     Layout layout;
     layout.images = images;
     layout.diagrams = diagrams;
+    layout.fold_state = folds;
     layout.width = std::max(1, width);
     layout.source = source.data();
     layout.source_size = source.size();
@@ -949,6 +1165,7 @@ std::vector<Line> layout_markdown(const std::string& source, int width,
     parser.text = on_text;
     md_parse(source.data(), static_cast<MD_SIZE>(source.size()), &parser, &layout);
     layout.flush();
+    layout.end_folds();
     if (layout.full()) layout.lines.push_back({{"[cut off: too long to show]", kDim, ""}});
     return std::move(layout.lines);
 }
