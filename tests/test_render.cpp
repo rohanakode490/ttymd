@@ -1,6 +1,7 @@
 #undef NDEBUG
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "render.hpp"
@@ -44,10 +45,41 @@ int main() {
     assert(count(mux, "\x1bPtmux;\x1b\x1b_G") == 6);
     assert(count(mux, cell) == 12);
 
+    // images in small terminals may be drawn larger than life
+    assert(fit(40, 40, 10, 20, 80, 50, 2).cols == 8 && fit(40, 40, 10, 20, 80, 50, 2).rows == 4);
+    assert(fit(2000, 1000, 10, 20, 80, 50, 2).cols == 80);
+
+    // one cell of 2 x 3 samples; '.' is clear
+    const auto one_cell = [](const char* picture) {
+        std::vector<std::uint8_t> px;
+        for (const char* c = picture; *c; ++c) {
+            const bool red = *c == 'r', blue = *c == 'b';
+            for (const int v : {red ? 255 : 0, 0, blue ? 255 : 0, red || blue ? 255 : 0}) {
+                px.push_back(v);
+            }
+        }
+        return block_cell({px.data(), 2, 3}, {1, 1}, 0, 0);
+    };
+    BlockCell c = one_cell("rrbbbb");
+    assert(c.glyph == 0x1FB02 && c.fg.r == 255 && c.bg.b == 255 && c.bg.visible);
+    assert(one_cell("rbrbrb").glyph == 0x258C);  // the left half has its own character
+    assert(one_cell("brbrbr").glyph == 0x258C);
+    assert(one_cell(".r.r.r").glyph == 0x2590);  // and so has the right half
+    assert(one_cell(".rr.r.").glyph == 0x1FB00 + 22 - 2);
+    assert(one_cell("......").glyph == ' ');
+    assert(one_cell("rrrrrr").glyph == 0x2588);
+    c = one_cell("rrrr..");  // clear parts keep the terminal's background
+    assert(c.glyph == 0x1FB0E && c.fg.r == 255 && !c.bg.visible);
+
     // red above blue in a single cell
     const std::uint8_t two[] = {255, 0, 0, 255, 0, 0, 255, 255};
     assert(block_image({two, 1, 2}, {1, 1}) ==
+           "\x1b[38;2;255;0;0m\x1b[48;2;0;0;255m\xF0\x9F\xAC\x8E\x1b[0m\n");
+    // for fonts without the six-part characters
+    setenv("TTYMD_HALF_BLOCKS", "1", 1);
+    assert(block_image({two, 1, 2}, {1, 1}) ==
            "\x1b[38;2;255;0;0m\x1b[48;2;0;0;255m\xE2\x96\x80\x1b[0m\n");
+    unsetenv("TTYMD_HALF_BLOCKS");
 
     // padding keeps the pixels where they are and adds clear space right and below
     const Bitmap padded = pad({two, 1, 2}, 2, 3);

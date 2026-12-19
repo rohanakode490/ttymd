@@ -101,7 +101,7 @@ This lets programs in a pane send instructions straight to your terminal. That i
 - A document may be at most 10 MB, and its decoded pictures at most 512 MB together, with 15 seconds to render them; pictures past that show as their alt text or source.
 - Inline `$...$` math is symbols, not a picture: a drawn fraction does not fit in a one-line-high row. Unusual LaTeX appears as written.
 - In terminals without images, `$$` math is drawn as 2D text only when it can be drawn exactly and fits the window. A formula that is too wide, too tall, or uses a construct the drawing does not know (a tall angle bracket, an unknown environment) falls back to one line of symbols. Tall braces need an odd number of rows.
-- Block-character images are recognisable, not sharp. For that reason, formulas in a terminal without the Kitty protocol are shown as symbols.
+- Block-character images are recognisable, not sharp. Each cell is split into six parts with two colours, and small pictures are drawn at up to twice their size. If your font shows junk instead of pictures, run `TTYMD_HALF_BLOCKS=1 ttymd FILE.md` for simpler, coarser blocks. Formulas in a terminal without the Kitty protocol are shown as symbols.
 - GIF and WebP animation shows the first frame. Images inside table cells, and remote images, show their alt text.
 - Mermaid output comes from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.
 - There is no search yet.

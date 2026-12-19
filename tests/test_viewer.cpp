@@ -37,7 +37,7 @@ int main() {
     assert(mid.CellAt(0, 2).character == kitty_cell(4, true));
     assert(mid.CellAt(0, 3).character == "a");
 
-    assert(draw(0, false).CellAt(0, 2).character == "\xE2\x96\x80");
+    assert(draw(0, false).CellAt(0, 2).character == "\xE2\x96\x88");  // one colour: full block
 
     // a single row of an image, as a document line shows it
     auto one = Screen::Create(Dimension::Fixed(20), Dimension::Fixed(1));

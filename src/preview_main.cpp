@@ -36,6 +36,7 @@ constexpr const char* kUsage =
     "  --light  for a light terminal background (dark formulas and diagrams)\n"
     "  --theme  terminal (default: your terminal's colours), catppuccin-mocha,\n"
     "           catppuccin-latte or gruvbox-dark\n"
+    "without real pictures, TTYMD_HALF_BLOCKS=1 helps fonts that show junk for them\n"
     "keys: j/k scroll, space/b page, g/G top/end, c copy code, r reload, q quit";
 
 constexpr int kMargin = 4;  // columns left free on each side
@@ -136,7 +137,8 @@ public:
             h = std::max<long long>(1, static_cast<long long>(h) * width_px / w);
             w = width_px;
         }
-        return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows);
+        // block characters are coarse, so small pictures get twice their size to stay readable
+        return fit(w, h, term_.cell_w, term_.cell_h, max_cols, kMaxRows, term_.kitty ? 1 : 2);
     }
 
     // Light ink for a dark terminal (the usual one), dark ink for a light one.

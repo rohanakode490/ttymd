@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
 
@@ -68,8 +69,9 @@ Rgb sample(const Image& img, int x, int y, int w, int h) {
 
 }  // namespace
 
-Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows) {
-    const double scale = std::min({1.0, static_cast<double>(max_cols) * cell_w / width,
+Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows,
+         double max_scale) {
+    const double scale = std::min({max_scale, static_cast<double>(max_cols) * cell_w / width,
                                    static_cast<double>(max_rows) * cell_h / height});
     const auto cells = [](double pixels, int cell, int max) {
         return std::clamp(static_cast<int>(std::ceil(pixels / cell - 1e-9)), 1, std::max(1, max));
@@ -173,9 +175,63 @@ Bitmap shrink(const Image& img, int width, int height) {
     return out;
 }
 
+std::string utf8(char32_t c) {
+    std::string out;
+    utf8(out, c);
+    return out;
+}
+
 BlockCell block_cell(const Image& img, Size size, int col, int row) {
-    return {sample(img, col, row * 2, size.cols, size.rows * 2),
-            sample(img, col, row * 2 + 1, size.cols, size.rows * 2)};
+    constexpr Rgb none{0, 0, 0, false};
+    if (std::getenv("TTYMD_HALF_BLOCKS")) {
+        const Rgb top = sample(img, col, row * 2, size.cols, size.rows * 2);
+        const Rgb bottom = sample(img, col, row * 2 + 1, size.cols, size.rows * 2);
+        if (top.visible) return {0x2580, top, bottom};       // upper half
+        if (bottom.visible) return {0x2584, bottom, none};  // lower half
+        return {' ', none, none};
+    }
+
+    Rgb part[6];  // two across, three down
+    for (int i = 0; i < 6; ++i) {
+        part[i] = sample(img, col * 2 + i % 2, row * 3 + i / 2, size.cols * 2, size.rows * 3);
+    }
+    const auto distance = [](const Rgb& a, const Rgb& b) {
+        return (a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b);
+    };
+    int shown = 0;
+    for (int i = 0; i < 6; ++i) shown |= part[i].visible << i;
+
+    // A cell has two colours. With clear parts one of them is the background; otherwise
+    // split the parts around the two that differ most.
+    int mask = shown;
+    if (shown == 63) {
+        int a = 0, b = 0;
+        for (int i = 0; i < 6; ++i) {
+            for (int j = i + 1; j < 6; ++j) {
+                if (distance(part[i], part[j]) > distance(part[a], part[b])) a = i, b = j;
+            }
+        }
+        if (distance(part[0], part[b]) < distance(part[0], part[a])) std::swap(a, b);
+        for (int i = 0; i < 6; ++i) {
+            if (distance(part[i], part[b]) < distance(part[i], part[a])) mask &= ~(1 << i);
+        }
+    }
+    if (mask == 0) return {' ', none, none};
+
+    const auto average = [&](int which) {
+        int r = 0, g = 0, b = 0, n = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (which & (1 << i)) r += part[i].r, g += part[i].g, b += part[i].b, ++n;
+        }
+        return n ? Rgb{r / n, g / n, b / n, true} : none;
+    };
+    // Unicode numbers the six-part characters by mask, leaving out the three that the older
+    // block characters already cover.
+    const char32_t glyph = mask == 63   ? 0x2588                            // full
+                           : mask == 21 ? 0x258C                            // left half
+                           : mask == 42 ? 0x2590                            // right half
+                                        : 0x1FB00 + mask - 1 - (mask > 21) - (mask > 42);
+    return {glyph, average(mask), average(shown & ~mask)};
 }
 
 std::string kitty_image(const Image& img, Size size, std::uint32_t id, bool tmux) {
@@ -195,17 +251,10 @@ std::string block_image(const Image& img, Size size) {
     std::string out;
     for (int row = 0; row < size.rows; ++row) {
         for (int col = 0; col < size.cols; ++col) {
-            const auto [top, bottom] = block_cell(img, size, col, row);
-            if (top.visible) {
-                out += "\x1b[38;2;" + rgb(top.r, top.g, top.b) + "m";
-                if (bottom.visible) out += "\x1b[48;2;" + rgb(bottom.r, bottom.g, bottom.b) + "m";
-                utf8(out, 0x2580);  // upper half
-            } else if (bottom.visible) {
-                out += "\x1b[38;2;" + rgb(bottom.r, bottom.g, bottom.b) + "m";
-                utf8(out, 0x2584);  // lower half
-            } else {
-                out += ' ';
-            }
+            const auto [glyph, fg, bg] = block_cell(img, size, col, row);
+            if (fg.visible) out += "\x1b[38;2;" + rgb(fg.r, fg.g, fg.b) + "m";
+            if (bg.visible) out += "\x1b[48;2;" + rgb(bg.r, bg.g, bg.b) + "m";
+            utf8(out, glyph);
             out += "\x1b[0m";
         }
         out += '\n';

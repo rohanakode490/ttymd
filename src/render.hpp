@@ -23,8 +23,10 @@ Bitmap pad(const Image& image, int width, int height);
 // A smaller copy, so large pictures are not sent to the terminal at full size.
 Bitmap shrink(const Image& image, int width, int height);
 
-// Terminal cells for an image: natural size, shrunk to fit, aspect ratio kept.
-Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows);
+// Terminal cells for an image: natural size (times max_scale at most), shrunk to fit, aspect
+// ratio kept.
+Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows,
+         double max_scale = 1.0);
 
 // Kitty rows beyond this have no placeholder mark.
 constexpr int kMaxRows = 100;
@@ -43,13 +45,19 @@ struct Rgb {
     int r, g, b;
     bool visible;
 };
+// One cell of the fallback: a block character and its two colours. An invisible fg means a
+// blank cell, an invisible bg the terminal's own background.
 struct BlockCell {
-    Rgb top, bottom;
+    char32_t glyph;
+    Rgb fg, bg;
 };
 BlockCell block_cell(const Image& image, Size size, int col, int row);
+// One code point as UTF-8.
+std::string utf8(char32_t c);
 
 // Sends the pixels to Kitty and prints the placeholder cells that show them.
 std::string kitty_image(const Image& image, Size size, std::uint32_t id, bool tmux);
 
-// Fallback for any colour terminal: two pixels per cell using the upper half block.
+// Fallback for any colour terminal: six parts per cell, or two half blocks when the
+// TTYMD_HALF_BLOCKS environment variable is set (for fonts without the six-part characters).
 std::string block_image(const Image& image, Size size);
