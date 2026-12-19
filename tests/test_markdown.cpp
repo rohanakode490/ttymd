@@ -481,5 +481,109 @@ int main() {
                }).find("A-->B") != std::string::npos);
     }
 
+    // <details> folds to its summary; without a say from the viewer everything is open
+    {
+        const auto shown = [](const std::string& md, const FoldState& folds = {}) {
+            std::string all;
+            for (const Line& line : layout_markdown(md, 40, {}, {}, folds)) {
+                for (const Span& s : line) all += s.text;
+                all += '\n';
+            }
+            return all;
+        };
+        const FoldState as_written = [](int, bool open) { return open; };
+        const std::string md =
+            "Before\n\n<details>\n<summary>More <b>here</b></summary>\n\nHidden **text**\n\n"
+            "- item\n\n</details>\n\nAfter\n";
+        assert(shown(md, as_written) == "Before\n\n▸ More here\n\nAfter\n");
+        assert(shown(md) == "Before\n\n▾ More here\n  Hidden text\n  \n  • item\n\nAfter\n");
+        assert(shown("<details open>\n<summary>S</summary>\n\nx\n\n</details>\n", as_written) ==
+               "▾ S\n  x\n");
+        // all in one HTML block, and no summary
+        assert(shown("<details>\nsecret\n</details>\n", as_written) == "▸ Details\n");
+        // never closed: nothing is hidden
+        assert(shown("<details>\n<summary>S</summary>\n\nx\n\ny\n", as_written) ==
+               "▾ S\n  x\n  \n  y\n");
+        // a stray end, a commented-out tag and a tag in code change nothing
+        assert(shown("</details>\n\n<!-- <details> -->\n\n`<details>`\n", as_written) ==
+               "<details>\n");
+        // nested sections are numbered in document order, hidden or not
+        const std::string two =
+            "<details>\n<summary>a</summary>\n\n<details>\n<summary>b</summary>\n\nin\n\n"
+            "</details>\n\n</details>\n\n<details>\n<summary>c</summary>\n\nz\n\n</details>\n";
+        assert(shown(two, as_written) == "▸ a\n\n▸ c\n");
+        assert(shown(two, [](int id, bool) { return id != 2; }) == "▾ a\n  ▸ b\n\n▾ c\n  z\n");
+        // inside a quote or a list it ends with its container
+        assert(shown("> <details>\n> <summary>q</summary>\n>\n> x\n\nout\n", as_written) ==
+               "│ ▾ q\n│   x\n\nout\n");
+        // the header says which section it is, for the viewer to toggle
+        const auto lines = layout_markdown(md, 40, {}, {}, as_written);
+        assert(lines[2].back().fold == 1 && !lines[2].back().open);
+        // a long summary stays on one line
+        for (const Line& line : layout_markdown("<details>\n<summary>" + std::string(200, 'w') +
+                                                "</summary>\n</details>\n", 20)) {
+            int cells = 0;
+            for (const Span& s : line) cells += static_cast<int>(s.text.size());
+            assert(cells <= 24);  // the two markers are 3 bytes each
+        }
+        // a broken summary must not take text with it, open or closed
+        for (const char* broken : {"<details>\n<summary>T\nkeep me\n</details>\n",
+                                   "<details>\n<summary>T<summary>\nkeep me\n</details>\n",
+                                   "> <details>\n> <summary>q\n\n<p>keep me</p>\n"}) {
+            assert(shown(broken).find("keep me") != std::string::npos);
+            assert(shown(broken, as_written).find("keep me") != std::string::npos);
+        }
+        // a second tag inside a summary opens a section of its own
+        assert(shown("<details>\n<summary>A<details>\nkeep me\n</details>\n").find("keep me") !=
+               std::string::npos);
+        assert(shown("<DETAILS>\n<Summary>T</SUMMARY>\nx\n</Details>\n", as_written) == "▸ T\n");
+        // only the first summary names a section
+        assert(shown("<details>\n<summary>First</summary>\n<summary>Second</summary>\nbody\n</details>\n")
+                   == "▾ First\n  Second\n  \n  body\n");
+        // Markdown between the summary tags stays in sight
+        assert(shown("<details>\n<summary>\n\n**Md title**\n\n</summary>\n\nbody\n\n</details>\n",
+                     as_written) == "▸ Details\n  Md title\n");
+        // past the depth limit a summary is ordinary text, not the title of the level above
+        std::string sixteen;
+        for (int i = 1; i <= 17; ++i) {
+            sixteen += "<details>\n<summary>s" + std::to_string(i) + "</summary>\n\n";
+        }
+        assert(shown(sixteen).find("s16") != std::string::npos);
+        assert(shown(sixteen).find("s17") != std::string::npos);
+        // a section that is never closed is shown, and says so
+        assert(shown("<details>\n<summary>S</summary>\n\nx\n", as_written) == "▾ S\n  x\n");
+        // a summary too long for its row is also written out in full, open or closed
+        const std::string wordy =
+            "<details>\n<summary>\nline one of a long explanation that goes on and on and on\n"
+            "line two: see step 3, ENDWORD\n</summary>\nhidden\n</details>\n";
+        assert(shown(wordy, as_written).find("ENDWORD") != std::string::npos);
+        assert(shown(wordy, as_written).find("hidden") == std::string::npos);
+        assert(shown(wordy, as_written).find("…") != std::string::npos);
+        // opening and closing sections above the screen does not move the text on it
+        std::string tall = "<details>\n<summary>S</summary>\n\n";
+        for (int i = 0; i < 20; ++i) tall += "body" + std::to_string(i) + "\n\n";
+        tall += "</details>\n\n";
+        for (int i = 0; i < 40; ++i) tall += "tail" + std::to_string(i) + "\n\n";
+        const auto closed = layout_markdown(tall, 40, {}, {}, as_written);
+        const auto open = layout_markdown(tall, 40);
+        const auto row_of = [](const std::vector<Line>& lines, const std::string& what) {
+            for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+                for (const Span& s : lines[i]) {
+                    if (s.text.find(what) != std::string::npos) return i;
+                }
+            }
+            return -1;
+        };
+        assert(keep_place(closed, row_of(closed, "tail4"), open) == row_of(open, "tail4"));
+        assert(keep_place(open, row_of(open, "tail5"), closed) == row_of(closed, "tail5"));
+        assert(keep_place(open, row_of(open, "body15"), closed) == 0);  // the summary
+        assert(keep_place(closed, 0, open) == 0);
+
+        // thousands of unclosed sections must stay quick
+        std::string deep;
+        for (int i = 0; i < 100'000; ++i) deep += "<details>\n\nx\n\n";
+        assert(!shown(deep, as_written).empty());
+    }
+
     std::puts("PASS");
 }

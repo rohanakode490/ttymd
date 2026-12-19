@@ -7,6 +7,7 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 - **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures where the terminal can show images, and drawn as 2D text everywhere else (stacked fractions, roots, sums with limits, matrices, `cases`). Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
 - **Mermaid diagrams** are drawn as pictures when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed and the terminal can show images. Otherwise, flowcharts are drawn with box characters by `ttymd` itself, with nothing to install. Anything else shows as code.
 - **Copy buttons.** Every code block has a `[ copy ]` button, and `c` copies the first block on screen. You get the code only, never the box around it.
+- **Collapsible sections.** `<details>` blocks show as their summary. Click it to open or close one, or press `t` for all of them. Piped output shows everything.
 - **Plain headings.** No `#` characters, just styling.
 - **Safe on untrusted files.** Control characters are stripped, nothing is fetched from the network, and no document can run a command. See [SECURITY.md](SECURITY.md).
 
@@ -50,6 +51,7 @@ Code blocks are highlighted for Python, JavaScript, TypeScript, C, C++, shell, G
 | `space` / `b` | page down / up |
 | `g` / `G` | top / bottom |
 | `c` | copy the first code block on screen (or click its `[ copy ]`) |
+| `t` | open or close all `<details>` sections (click a summary for one) |
 | `r` | reload the file and its images |
 | `q` | quit |
 
