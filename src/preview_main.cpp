@@ -21,6 +21,7 @@
 #include <ftxui/screen/terminal.hpp>
 
 #include "diagram.hpp"
+#include "flowchart_picture.hpp"
 #include "formula.hpp"
 #include "images.hpp"
 #include "markdown.hpp"
@@ -193,7 +194,7 @@ public:
         loaded_.clear();
         drawn_.clear();
         problem_.clear();
-        formula_failures_ = diagram_failures_ = 0;
+        formula_failures_ = diagram_failures_ = flowchart_failures_ = 0;
         left_ = kPictureBytes;
         time_ = {kRenderTime};
     }
@@ -225,6 +226,15 @@ private:
             return out;
         }
         if (!src.empty() && src[0] == kDiagram) {
+            // flowcharts are ours to draw; `mmdr` gets everything else
+            if (flowchart_failures_ < 3) {
+                Bitmap own = render_flowchart(src.substr(1), term_.cell_w, term_.cell_h, dark, error);
+                if (own.width > 0) return own;
+                if (!error.empty()) {
+                    problem_ = error;
+                    ++flowchart_failures_;
+                }
+            }
             if (diagram_failures_ >= 3) return {};
             Bitmap out = render_diagram(src.substr(1), dark, error);
             if (!error.empty()) {
@@ -272,7 +282,7 @@ private:
     const TermInfo& term_;
     ScreenInteractive& screen_;
     std::uint32_t next_;
-    int formula_failures_ = 0, diagram_failures_ = 0;
+    int formula_failures_ = 0, diagram_failures_ = 0, flowchart_failures_ = 0;
     std::size_t left_ = kPictureBytes;
     TimeBudget time_{kRenderTime};
     std::string problem_;

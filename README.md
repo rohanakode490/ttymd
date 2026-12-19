@@ -5,7 +5,7 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 - **Follows your window.** Text re-wraps to the terminal width when you resize it. There is no fixed width.
 - **Images inline.** PNG, JPG, GIF, BMP, WebP, TIFF, SVG and AVIF, drawn where they appear in the text and scrolling with it. In terminals that speak the Kitty graphics protocol they are real pixels; elsewhere they are coloured blocks.
 - **Math.** `$$ ... $$` blocks and `math` code fences are typeset as pictures where the terminal can show images, and drawn as 2D text everywhere else (stacked fractions, roots, sums with limits, matrices, `cases`). Inline `$ ... $` becomes readable symbols (`E = mc²`, `α + β ≤ γ`). Prices like `$5 and $10` stay as text.
-- **Mermaid diagrams** are drawn as pictures when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed and the terminal can show images. Otherwise, flowcharts are drawn with box characters by `ttymd` itself, with nothing to install. Anything else shows as code.
+- **Mermaid flowcharts** are drawn by `ttymd` itself, with nothing to install: as pictures in terminals that show images (Kitty), with box characters elsewhere. Other diagram types are drawn as pictures when [`mmdr`](https://github.com/1jehuang/mermaid-rs-renderer) is installed and the terminal can show images. Anything else shows as code.
 - **Copy buttons.** Every code block has a `[ copy ]` button, and `c` copies the first block on screen. You get the code only, never the box around it.
 - **Collapsible sections.** `<details>` blocks show as their summary. Click it to open or close one, or press `t` for all of them. Piped output shows everything.
 - **Plain headings.** No `#` characters, just styling.
@@ -33,7 +33,7 @@ ttymd sample/README.md
 
 The first configure downloads its dependencies (FTXUI, MD4C, MicroTeX, lunasvg, stb) from GitHub at pinned versions, so it needs network access. Choose the install prefix when you configure, not when you install: the math font location is built into the program.
 
-Optional: `cargo install mermaid-rs-renderer --locked` draws Mermaid diagrams as pictures.
+Optional: `cargo install mermaid-rs-renderer --locked` draws Mermaid diagrams other than flowcharts, as pictures.
 
 ## Using it
 
@@ -105,13 +105,14 @@ This lets programs in a pane send instructions straight to your terminal. That i
 - In terminals without images, `$$` math is drawn as 2D text only when it can be drawn exactly and fits the window. A formula that is too wide, too tall, or uses a construct the drawing does not know (a tall angle bracket, an unknown environment) falls back to one line of symbols. Tall braces need an odd number of rows.
 - Block-character images are recognisable, not sharp. Each cell is split into six parts with two colours, and small pictures are drawn at up to twice their size. If your font shows junk instead of pictures, run `TTYMD_HALF_BLOCKS=1 ttymd FILE.md` for simpler, coarser blocks. Formulas in a terminal without the Kitty protocol are shown as symbols.
 - GIF and WebP animation shows the first frame. Images inside table cells, and remote images, show their alt text.
-- Mermaid pictures come from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.
-- Text diagrams cover flowcharts only. Every node is a box and styling is ignored. A diagram shows as code when it is wider than the window or has:
+- Mermaid pictures other than flowcharts (and flowcharts `ttymd` cannot draw) come from `mmdr`, which describes itself as early; some diagrams may differ from GitHub's.
+- `ttymd`'s own drawing covers flowcharts only, and ignores styling. Pictures show boxes, rounded boxes, stadiums, diamonds, circles and databases (other shapes as boxes); text drawings show every node as a box, and are used only when they fit the window. A picture wider than the window is shrunk. A flowchart is not drawn, and shows as code (or as `mmdr` draws it), when it has:
   - more than 4,000 bytes, 100 arrows, 200 nodes or 20 subgraphs;
   - an arrow other than `-->`, `---`, `-.->`, `==>` and `<-->` (so no `-.-`, `===`, `<==>`, `--o`, `--x` or longer ones such as `--->`), or an arrow to a subgraph;
   - `[ ] { } | " ; &`, `--`, `==`, `-.`, `.-` or `:::` inside a label, or invisible characters;
   - punctuation other than `_` and `-` in a subgraph title, two subgraphs with one id, an empty subgraph, or a `direction` in a subgraph that differs from the chart's;
-  - a node named `end`, `subgraph`, `style`, `class`, `classDef`, `linkStyle` or `click`, or two arrows from one node to itself.
+  - a node named `end`, `subgraph`, `style`, `class`, `classDef`, `linkStyle` or `click`, or two arrows from one node to itself;
+  - lines that cannot be laid out without running into each other (and, for a picture, more than 8,000 pixels a side or 16 million in all).
 - There is no search yet.
 
 ## More

@@ -7,6 +7,8 @@ struct FlowNode {
     std::string id;
     std::vector<std::string> text;  // the lines of its label
     int group = -1;                 // the innermost subgraph holding it
+    // for pictures: '[' box, '(' rounded, 's' stadium, '{' diamond, 'o' circle, 'd' database
+    char shape = '[';
 };
 struct FlowEdge {
     int from = 0, to = 0;
@@ -45,8 +47,23 @@ struct FlowLayout {
     int across = 0, along = 0;
 };
 
-// `room` widens the groups whose title found no place. False when the chart is too big.
-bool layout_flowchart(const Flowchart& chart, const std::vector<int>& room, FlowLayout& layout);
+// `room` widens the groups whose title found no place. `grow`, if given, makes each node's box
+// that many cells wider (u) and taller (v) on the screen. False when the chart is too big.
+bool layout_flowchart(const Flowchart& chart, const std::vector<int>& room, FlowLayout& layout,
+                      const std::vector<FlowPoint>& grow = {});
+
+struct FlowCells {  // screen cells in one row
+    int x = 0, y = 0, width = 0;
+};
+struct FlowDrawing {
+    std::vector<std::string> rows;  // as box characters
+    FlowLayout layout;
+    std::vector<FlowCells> labels, titles;  // where each edge label and group title went
+};
+
+// Lays the chart out and draws it, checking that nothing runs into anything else. False when
+// it cannot be drawn correctly.
+bool draw_chart(const Flowchart& chart, const std::vector<FlowPoint>& grow, FlowDrawing& drawing);
 
 // The chart as rows of text at most `max_cols` cells wide, or none.
 std::vector<std::string> draw_flowchart(const std::string& source, int max_cols);

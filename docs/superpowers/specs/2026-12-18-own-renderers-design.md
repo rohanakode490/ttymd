@@ -36,3 +36,15 @@ for Homebrew and apt.
 
 ## Not in round 1
 Pictures of diagrams (`mmdr` stays), other diagram types, packaging.
+
+## Round 2
+
+### Flowchart pictures (Kitty)
+- Draw the parsed flowchart with Cairo and Pango (already dependencies), in dark or light ink to
+  suit the terminal, sharp at the terminal's cell size.
+- Real shapes for what people commonly write: box, rounded, diamond, circle, database; solid,
+  dotted and thick lines; arrowheads; edge labels; subgraph frames.
+- Order in Kitty: our picture, then `mmdr` if installed (other diagram types), then source.
+  `mmdr` goes only once ours draws what people used it for.
+- Same rules as text: a wrong drawing is worse than none, input is untrusted, time and size are
+  bounded (draw in a child process).
