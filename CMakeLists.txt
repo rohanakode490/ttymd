@@ -102,8 +102,8 @@ target_compile_definitions(formula PRIVATE
   MATH_FONT_DIR="${microtex_SOURCE_DIR}/res/lm-math"
   MATH_FONT_INSTALL_DIR="${CMAKE_INSTALL_FULL_DATADIR}/ttymd/fonts")
 
-add_library(diagram src/diagram.cpp)
-target_link_libraries(diagram PUBLIC render PRIVATE images)
+add_library(diagram src/diagram.cpp src/flowchart.cpp)
+target_link_libraries(diagram PUBLIC render PRIVATE images ftxui::screen)
 
 add_executable(mdshow src/main.cpp)
 target_link_libraries(mdshow terminal images formula markdown)
@@ -160,6 +160,11 @@ add_executable(test_images tests/test_images.cpp)
 target_link_libraries(test_images images)
 target_compile_definitions(test_images PRIVATE SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample/images")
 add_test(NAME images COMMAND test_images)
+
+add_executable(test_flowchart tests/test_flowchart.cpp)
+target_link_libraries(test_flowchart diagram ftxui::screen)
+add_test(NAME flowchart COMMAND test_flowchart)
+set_tests_properties(flowchart PROPERTIES TIMEOUT 60)
 
 add_executable(test_diagram tests/test_diagram.cpp)
 target_link_libraries(test_diagram diagram)

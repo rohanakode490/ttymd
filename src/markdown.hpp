@@ -47,6 +47,10 @@ constexpr char kDiagram = '\x02';
 // document asked for, or 0. {0, 0} means it cannot be shown, and its alt text is used.
 using ImageSizer = std::function<Size(const std::string& src, int max_cols, int width_px)>;
 
+// A Mermaid diagram as rows of text at most `max_cols` wide, or none to show its source.
+using DiagramDrawer =
+    std::function<std::vector<std::string>(const std::string& source, int max_cols)>;
+
 // Reads a document of at most 10 MB. On failure `out` is untouched and `error` says why.
 bool read_document(const std::string& path, std::string& out, std::string& error);
 
@@ -55,4 +59,5 @@ std::string clean_for_display(const std::string& text);
 
 // Markdown as screen lines wrapped to `width` cells. Without a sizer images show as alt text.
 std::vector<Line> layout_markdown(const std::string& source, int width,
-                                  const ImageSizer& images = {});
+                                  const ImageSizer& images = {},
+                                  const DiagramDrawer& diagrams = {});

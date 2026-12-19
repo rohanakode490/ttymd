@@ -272,6 +272,7 @@ struct Layout {
     std::string raw;   // code block, HTML block or formula being collected
     std::string lang;  // of the code block being collected
     ImageSizer images;
+    DiagramDrawer diagrams;
     std::string src, alt;  // of the Markdown image being read
     int in_image = 0;
     bool in_table = false;
@@ -414,13 +415,30 @@ struct Layout {
         gap_wanted = true;
     }
 
-    // A Mermaid block drawn as a picture, or false to show it as code.
+    // A Mermaid block drawn as a picture or as text, or false to show it as code.
     bool diagram(const std::string& source_text) {
-        if (in_table || !images) return false;
-        const std::string name = kDiagram + clean(source_text);
-        const Size size = images(name, room(), 0);
-        if (size.cols <= 0 || size.rows <= 0) return false;
-        picture_rows(name, size);
+        if (in_table) return false;
+        const std::string cleaned = clean(source_text);
+        const std::string name = kDiagram + cleaned;
+        const Size size = images ? images(name, room(), 0) : Size{0, 0};
+        if (size.cols > 0 && size.rows > 0) {
+            picture_rows(name, size);
+            return true;
+        }
+        const int width = room() - 2;
+        if (!diagrams || width <= 0) return false;
+        std::vector<std::string> drawing = diagrams(cleaned, width);
+        if (drawing.empty()) return false;
+        for (std::string& row : drawing) {
+            row = clean(row);
+            if (ftxui::string_width(row) > width) return false;
+        }
+        flush();
+        gap();
+        for (const std::string& row : drawing) {
+            emit({{row.empty() ? "" : "  " + row, 0, "", ""}});
+        }
+        gap_wanted = true;
         return true;
     }
 
@@ -915,9 +933,10 @@ bool read_document(const std::string& path, std::string& out, std::string& error
 std::string clean_for_display(const std::string& text) { return clean(text); }
 
 std::vector<Line> layout_markdown(const std::string& source, int width,
-                                  const ImageSizer& images) {
+                                  const ImageSizer& images, const DiagramDrawer& diagrams) {
     Layout layout;
     layout.images = images;
+    layout.diagrams = diagrams;
     layout.width = std::max(1, width);
     layout.source = source.data();
     layout.source_size = source.size();

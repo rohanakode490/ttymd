@@ -1,5 +1,6 @@
 # Run by ctest: python3 tests/test_app.py path/to/ttymd path/to/sample/images
 import fcntl, os, pty, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
+import zlib
 
 ttymd, images = sys.argv[1], sys.argv[2]
 work = tempfile.mkdtemp(prefix="ttymd-test-app")
@@ -65,13 +66,13 @@ with open(os.path.join(work, "code.md"), "w") as f:
     f.write("```py\ndef f():  # why\n```\n")
 
 
-def screen_of(args):
+def screen_of(args, doc="code.md"):
     pid, tty = pty.fork()
     if pid == 0:
         env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "PATH": "/usr/bin:/bin",
                "HOME": work, "ASAN_OPTIONS": "detect_leaks=0"}
         os.chdir(work)
-        os.execve(ttymd, [ttymd] + args + ["code.md"], env)
+        os.execve(ttymd, [ttymd] + args + [doc], env)
     fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 1000, 800))
     out, quitting, end = b"", False, time.time() + 20
     while time.time() < end:
@@ -100,5 +101,18 @@ assert b"\x1b[90m" not in plain_screen  # palette grey is the background on some
 assert b"38;2;203;166;247" in screen_of(["--theme", "catppuccin-mocha"])  # a keyword
 assert b"38;2;136;57;239" in screen_of(["--theme", "catppuccin-latte"])
 assert b"38;2;251;73;52" in screen_of(["--theme", "gruvbox-dark"])
+
+# without real pixels a small picture is drawn at twice its size: 100 px on 10 px cells
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+with open(os.path.join(work, "white.png"), "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 100, 40, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff" * 300) * 40)) + chunk(b"IEND", b""))
+with open(os.path.join(work, "white.md"), "w") as f:
+    f.write("![w](white.png)\n")
+blocks = screen_of([], "white.md")
+assert "\u2588".encode() * 20 in blocks and "\u2588".encode() * 21 not in blocks, blocks
 shutil.rmtree(work)
 print("PASS")

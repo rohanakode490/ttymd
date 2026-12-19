@@ -46,6 +46,10 @@ int main() {
     setenv("PATH", dir.c_str(), 1);
     assert(render_diagram("graph LR", true, error).width == 0 && error == "mmdr is not installed");
 
+    // text drawings need no program
+    assert(draw_diagram_text("graph LR\n A --> B", 80).size() == 3);
+    assert(draw_diagram_text("sequenceDiagram\n A->>B: hi", 80).empty());
+
     fs::remove_all(dir);
     std::puts("PASS");
 }

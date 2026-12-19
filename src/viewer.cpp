@@ -33,15 +33,11 @@ public:
                         Color::RGB((id_ >> 16) & 255, (id_ >> 8) & 255, id_ & 255);
                     continue;
                 }
-                const auto [top, bottom] = block_cell(image_, size_, col, row);
-                if (top.visible) {
-                    cell.character = "\xE2\x96\x80";  // upper half
-                    cell.foreground_color = to_colour(top);
-                    if (bottom.visible) cell.background_color = to_colour(bottom);
-                } else if (bottom.visible) {
-                    cell.character = "\xE2\x96\x84";  // lower half
-                    cell.foreground_color = to_colour(bottom);
-                }
+                const auto [glyph, fg, bg] = block_cell(image_, size_, col, row);
+                if (!fg.visible) continue;
+                cell.character = utf8(glyph);
+                cell.foreground_color = to_colour(fg);
+                if (bg.visible) cell.background_color = to_colour(bg);
             }
         }
     }

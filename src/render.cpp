@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
 
@@ -46,30 +47,53 @@ void command(std::string& out, const std::string& body, bool tmux) {
     if (tmux) out += "\x1b\\";
 }
 
-// Average of the pixels that fall in sample (x, y) of a w x h grid.
+// Average over the area of sample (x, y) of a w x h grid; a pixel partly inside counts in part,
+// so a grid that does not divide the picture, or is finer than it, neither shifts nor drops pixels.
 Rgb sample(const Image& img, int x, int y, int w, int h) {
-    const int x0 = static_cast<long>(x) * img.width / w;
-    const int y0 = static_cast<long>(y) * img.height / h;
-    const int x1 = std::max(x0 + 1, static_cast<int>(static_cast<long>(x + 1) * img.width / w));
-    const int y1 = std::max(y0 + 1, static_cast<int>(static_cast<long>(y + 1) * img.height / h));
-    long r = 0, g = 0, b = 0, a = 0;
-    for (int py = y0; py < y1; ++py) {
-        for (int px = x0; px < x1; ++px) {
-            const std::uint8_t* p = img.rgba + (static_cast<std::size_t>(py) * img.width + px) * 4;
-            r += p[0] * p[3];
-            g += p[1] * p[3];
-            b += p[2] * p[3];
-            a += p[3];
+    // edges in units of 1/w and 1/h of a pixel, which keeps them whole numbers
+    const long long left = static_cast<long long>(x) * img.width, right = left + img.width;
+    const long long top = static_cast<long long>(y) * img.height, bottom = top + img.height;
+    const long long first = left / w, last = (right - 1) / w;
+    long long r = 0, g = 0, b = 0, a = 0;
+    for (long long py = top / h; py * h < bottom; ++py) {
+        const long long tall = std::min((py + 1) * h, bottom) - std::max(py * h, top);
+        const std::uint8_t* line = img.rgba + py * img.width * 4;
+        const auto add = [&](long long px, long long weight) {
+            const std::uint8_t* p = line + px * 4;
+            weight *= p[3];
+            r += p[0] * weight;
+            g += p[1] * weight;
+            b += p[2] * weight;
+            a += weight;
+        };
+        add(first, tall * (std::min((first + 1) * w, right) - left));
+        if (last == first) continue;
+        add(last, tall * (right - last * w));
+        // the whole pixels between, which are nearly all of them in a large picture: one row
+        // of at most 60000 of them fits in 32 bits, and this loop is the hot one
+        std::uint32_t rs = 0, gs = 0, bs = 0, as = 0;
+        for (const std::uint8_t* p = line + (first + 1) * 4; p < line + last * 4; p += 4) {
+            rs += p[0] * p[3];
+            gs += p[1] * p[3];
+            bs += p[2] * p[3];
+            as += p[3];
         }
+        const long long weight = tall * w;
+        r += rs * weight;
+        g += gs * weight;
+        b += bs * weight;
+        a += as * weight;
     }
-    if (a < 128L * (x1 - x0) * (y1 - y0)) return {0, 0, 0, false};
-    return {static_cast<int>(r / a), static_cast<int>(g / a), static_cast<int>(b / a), true};
+    if (a < 128LL * img.width * img.height) return {0, 0, 0, false};
+    return {static_cast<int>((r + a / 2) / a), static_cast<int>((g + a / 2) / a),
+            static_cast<int>((b + a / 2) / a), true};
 }
 
 }  // namespace
 
-Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows) {
-    const double scale = std::min({1.0, static_cast<double>(max_cols) * cell_w / width,
+Size fit(int width, int height, int cell_w, int cell_h, int max_cols, int max_rows,
+         double max_scale) {
+    const double scale = std::min({max_scale, static_cast<double>(max_cols) * cell_w / width,
                                    static_cast<double>(max_rows) * cell_h / height});
     const auto cells = [](double pixels, int cell, int max) {
         return std::clamp(static_cast<int>(std::ceil(pixels / cell - 1e-9)), 1, std::max(1, max));
@@ -173,9 +197,68 @@ Bitmap shrink(const Image& img, int width, int height) {
     return out;
 }
 
+std::string utf8(char32_t c) {
+    std::string out;
+    utf8(out, c);
+    return out;
+}
+
 BlockCell block_cell(const Image& img, Size size, int col, int row) {
-    return {sample(img, col, row * 2, size.cols, size.rows * 2),
-            sample(img, col, row * 2 + 1, size.cols, size.rows * 2)};
+    constexpr Rgb none{0, 0, 0, false};
+    if (std::getenv("TTYMD_HALF_BLOCKS")) {
+        const Rgb top = sample(img, col, row * 2, size.cols, size.rows * 2);
+        const Rgb bottom = sample(img, col, row * 2 + 1, size.cols, size.rows * 2);
+        if (top.visible) return {0x2580, top, bottom};       // upper half
+        if (bottom.visible) return {0x2584, bottom, none};  // lower half
+        return {' ', none, none};
+    }
+
+    Rgb part[6];  // two across, three down
+    for (int i = 0; i < 6; ++i) {
+        part[i] = sample(img, col * 2 + i % 2, row * 3 + i / 2, size.cols * 2, size.rows * 3);
+    }
+    int shown = 0;
+    for (int i = 0; i < 6; ++i) shown |= part[i].visible << i;
+
+    // A cell has two colours. With clear parts one of them is the background; otherwise take
+    // the split with the least colour error: the one with the largest |sum|^2 / count over
+    // both groups (times 60, to stay in integers). Part 0 is always in the first group, and
+    // the unsplit cell is tried first, so a flat cell stays whole.
+    int mask = shown;
+    if (shown == 63) {
+        // sums of every subset of the parts, each from a smaller one
+        int r[64] = {}, g[64] = {}, b[64] = {}, count[64] = {};
+        for (int set = 1; set < 64; ++set) {
+            const int i = __builtin_ctz(set), rest = set & (set - 1);
+            r[set] = r[rest] + part[i].r, g[set] = g[rest] + part[i].g;
+            b[set] = b[rest] + part[i].b, count[set] = count[rest] + 1;
+        }
+        constexpr int share[] = {0, 60, 30, 20, 15, 12, 10};  // 60 / count
+        const auto value = [&](int set) {
+            return (r[set] * r[set] + g[set] * g[set] + b[set] * b[set]) * share[count[set]];
+        };
+        int best = -1;
+        for (int split = 63; split > 0; split -= 2) {
+            const int score = value(split) + value(63 - split);
+            if (score > best) best = score, mask = split;
+        }
+    }
+    if (mask == 0) return {' ', none, none};
+
+    const auto average = [&](int which) {
+        int r = 0, g = 0, b = 0, n = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (which & (1 << i)) r += part[i].r, g += part[i].g, b += part[i].b, ++n;
+        }
+        return n ? Rgb{(r + n / 2) / n, (g + n / 2) / n, (b + n / 2) / n, true} : none;
+    };
+    // Unicode numbers the six-part characters by mask, leaving out the three that the older
+    // block characters already cover.
+    const char32_t glyph = mask == 63   ? 0x2588                            // full
+                           : mask == 21 ? 0x258C                            // left half
+                           : mask == 42 ? 0x2590                            // right half
+                                        : 0x1FB00 + mask - 1 - (mask > 21) - (mask > 42);
+    return {glyph, average(mask), average(shown & ~mask)};
 }
 
 std::string kitty_image(const Image& img, Size size, std::uint32_t id, bool tmux) {
@@ -195,17 +278,10 @@ std::string block_image(const Image& img, Size size) {
     std::string out;
     for (int row = 0; row < size.rows; ++row) {
         for (int col = 0; col < size.cols; ++col) {
-            const auto [top, bottom] = block_cell(img, size, col, row);
-            if (top.visible) {
-                out += "\x1b[38;2;" + rgb(top.r, top.g, top.b) + "m";
-                if (bottom.visible) out += "\x1b[48;2;" + rgb(bottom.r, bottom.g, bottom.b) + "m";
-                utf8(out, 0x2580);  // upper half
-            } else if (bottom.visible) {
-                out += "\x1b[38;2;" + rgb(bottom.r, bottom.g, bottom.b) + "m";
-                utf8(out, 0x2584);  // lower half
-            } else {
-                out += ' ';
-            }
+            const auto [glyph, fg, bg] = block_cell(img, size, col, row);
+            if (fg.visible) out += "\x1b[38;2;" + rgb(fg.r, fg.g, fg.b) + "m";
+            if (bg.visible) out += "\x1b[48;2;" + rgb(bg.r, bg.g, bg.b) + "m";
+            utf8(out, glyph);
             out += "\x1b[0m";
         }
         out += '\n';

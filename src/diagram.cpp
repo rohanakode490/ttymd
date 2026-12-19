@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "flowchart.hpp"
 #include "images.hpp"
 
 namespace fs = std::filesystem;
@@ -41,6 +42,10 @@ int run_mmdr(const std::string& input, const std::string& output, bool dark) {
 }
 
 }  // namespace
+
+std::vector<std::string> draw_diagram_text(const std::string& mermaid, int max_cols) {
+    return draw_flowchart(mermaid, max_cols);
+}
 
 Bitmap render_diagram(const std::string& mermaid, bool dark, std::string& error) {
     error.clear();

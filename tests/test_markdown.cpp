@@ -458,5 +458,28 @@ int main() {
     std::string tags = "<div>\n";
     for (int i = 0; i < 1500000; ++i) tags += "<a";
     layout_markdown(tags, 40);
+    // without real pictures a diagram may be drawn as text; otherwise its source shows
+    {
+        const std::string md = "```mermaid\ngraph LR\n A-->B\n```\n";
+        const auto text_of = [&](const DiagramDrawer& drawer) {
+            std::string all;
+            for (const Line& line : layout_markdown(md, 40, {}, drawer)) {
+                for (const Span& s : line) all += s.text;
+                all += '\n';
+            }
+            return all;
+        };
+        const std::string drawn = text_of([](const std::string& src, int max_cols) {
+            assert(src == "graph LR\n A-->B\n" && max_cols == 38);
+            return std::vector<std::string>{"[A]->[B]\x1b[31m"};
+        });
+        assert(drawn == "  [A]->[B][31m\n");  // no control characters from a drawer
+        assert(text_of([](const std::string&, int) { return std::vector<std::string>{}; })
+                   .find("A-->B") != std::string::npos);
+        assert(text_of([](const std::string&, int) {
+                   return std::vector<std::string>{std::string(39, 'x')};
+               }).find("A-->B") != std::string::npos);
+    }
+
     std::puts("PASS");
 }
