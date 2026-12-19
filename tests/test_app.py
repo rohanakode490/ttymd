@@ -66,10 +66,10 @@ with open(os.path.join(work, "code.md"), "w") as f:
     f.write("```py\ndef f():  # why\n```\n")
 
 
-def screen_of(args, doc="code.md"):
+def screen_of(args, doc="code.md", term="xterm-256color"):
     pid, tty = pty.fork()
     if pid == 0:
-        env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "PATH": "/usr/bin:/bin",
+        env = {"TERM": term, "COLORTERM": "truecolor", "PATH": "/usr/bin:/bin",
                "HOME": work, "ASAN_OPTIONS": "detect_leaks=0"}
         os.chdir(work)
         os.execve(ttymd, [ttymd] + args + [doc], env)
@@ -87,7 +87,7 @@ def screen_of(args, doc="code.md"):
         out += chunk
         if b"\x1b[6n" in chunk:
             os.write(tty, b"\x1b[1;1R")
-        if b"q quit" in out and not quitting:
+        if b"q quit" in out and not quitting and (term != "xterm-kitty" or b"a=T" in out):
             quitting = True
             os.write(tty, b"q")
     assert os.waitpid(pid, 0)[1] == 0 and quitting, out
@@ -101,6 +101,11 @@ assert b"\x1b[90m" not in plain_screen  # palette grey is the background on some
 assert b"38;2;203;166;247" in screen_of(["--theme", "catppuccin-mocha"])  # a keyword
 assert b"38;2;136;57;239" in screen_of(["--theme", "catppuccin-latte"])
 assert b"38;2;251;73;52" in screen_of(["--theme", "gruvbox-dark"])
+
+# Kitty gets a flowchart as a picture, with nothing else installed
+with open(os.path.join(work, "flow.md"), "w") as f:
+    f.write("```mermaid\ngraph TD\n A{Ready?} -->|yes| B[(Store)]\n```\n")
+assert b"Ready?" not in screen_of([], "flow.md", "xterm-kitty")  # not as text or source
 
 # without real pixels a small picture is drawn at twice its size: 100 px on 10 px cells
 def chunk(kind, data):

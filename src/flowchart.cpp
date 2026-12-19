@@ -165,7 +165,7 @@ private:
         return {};
     }
 
-    // Every shape is drawn as a box.
+    // Text drawings show every shape as a box; pictures use `FlowNode::shape`.
     bool shape(FlowNode& node) {
         static constexpr const char* shapes[][2] = {
             {"(((", ")))"}, {"((", "))"}, {"([", "])"}, {"[(", ")]"}, {"[[", "]]"},
@@ -186,6 +186,13 @@ private:
             }
             if (!label(text)) return false;
             node.text = lines(text);
+            const std::string mark = open;
+            node.shape = mark == "[" || mark == "[[" || mark == "{{" || mark == ">" ? '['
+                         : mark == "("                                            ? '('
+                         : mark == "(["                                           ? 's'
+                         : mark == "[("                                           ? 'd'
+                         : mark == "{"                                            ? '{'
+                                                                                  : 'o';
             return true;
         }
         return true;
@@ -448,7 +455,8 @@ bool parse_flowchart(const std::string& source, Flowchart& chart) {
     return true;
 }
 
-bool layout_flowchart(const Flowchart& chart, const std::vector<int>& room, FlowLayout& out) {
+bool layout_flowchart(const Flowchart& chart, const std::vector<int>& room, FlowLayout& out,
+                      const std::vector<FlowPoint>& grow) {
     out = {};
     const bool upright = chart.way == "TD" || chart.way == "BT";
     const int nodes = static_cast<int>(chart.nodes.size());
@@ -617,6 +625,10 @@ bool layout_flowchart(const Flowchart& chart, const std::vector<int>& room, Flow
         const int lines = static_cast<int>(node.text.size());
         x.across = upright ? text + 4 : lines + 2;
         int along = upright ? lines + 2 : text + 4;
+        if (!grow.empty()) {
+            x.across += upright ? grow[x.node].u : grow[x.node].v;
+            along += upright ? grow[x.node].v : grow[x.node].u;
+        }
         const int looped =
             loop[x.node] < 0 ? 0 : width_of(chart.edges[loop[x.node]].label);
         if (loop[x.node] >= 0) along = std::max(along, upright ? 4 : std::max(5, looped + 2));
@@ -1118,7 +1130,8 @@ private:
 };
 
 // The title on the upper border of its frame, clear of every line. False if it has no place.
-bool write_title(Canvas& canvas, int x0, int x1, int y, const std::string& title) {
+bool write_title(Canvas& canvas, int x0, int x1, int y, const std::string& title,
+                 FlowCells& where) {
     const int need = width_of(title) + 2;
     for (int x = x0 + 2; x + need <= x1 - 1; ++x) {
         int i = 0;
@@ -1128,6 +1141,7 @@ bool write_title(Canvas& canvas, int x0, int x1, int y, const std::string& title
         }
         if (i < need) continue;
         canvas.text(x, y, " " + title + " ");
+        where = {x + 1, y, need - 2};
         return true;
     }
     return false;
@@ -1135,15 +1149,16 @@ bool write_title(Canvas& canvas, int x0, int x1, int y, const std::string& title
 
 }  // namespace
 
-std::vector<std::string> draw_flowchart(const std::string& source, int max_cols) {
-    Flowchart chart;
-    if (max_cols <= 0 || !parse_flowchart(source, chart)) return {};
+bool draw_chart(const Flowchart& chart, const std::vector<FlowPoint>& grow, FlowDrawing& out) {
+    out = {};
     std::vector<int> room(chart.groups.size());
     for (int attempt = 0; attempt < 2; ++attempt) {
-        FlowLayout layout;
-        if (!layout_flowchart(chart, room, layout)) return {};
+        FlowLayout& layout = out.layout;
+        if (!layout_flowchart(chart, room, layout, grow)) return false;
+        out.labels.assign(chart.edges.size(), {});
+        out.titles.assign(chart.groups.size(), {});
         Canvas canvas(chart, layout);
-        if (!canvas.ok()) return {};
+        if (!canvas.ok()) return false;
         const auto corners = [&](const FlowRect& r) {  // on the screen
             const FlowPoint a = canvas.screen(r.u, r.v),
                             b = canvas.screen(r.u + r.across - 1, r.v + r.along - 1);
@@ -1205,6 +1220,7 @@ std::vector<std::string> draw_flowchart(const std::string& source, int max_cols)
                     if (c.bits || c.solid) canvas.fail();
                 }
                 canvas.text(p.u, p.v, words);
+                out.labels[e] = {p.u, p.v, size};
                 continue;
             }
             // on the level line itself, or under a loop
@@ -1216,25 +1232,35 @@ std::vector<std::string> draw_flowchart(const std::string& source, int max_cols)
                 if (c.solid || c.bits != (loop ? 0 : kLeft | kRight)) canvas.fail();
             }
             canvas.text(x, a.v, loop ? words : " " + words + " ");
+            out.labels[e] = {loop ? x : x + 1, a.v, size};
         }
         bool titled = true;
         for (std::size_t g = 0; g < chart.groups.size(); ++g) {
             const std::string& title = chart.groups[g].title;
             if (title.empty()) continue;
             const auto [x0, y0, x1, y1] = corners(layout.frames[g]);
-            if (!write_title(canvas, x0, x1, y0, title)) {
+            if (!write_title(canvas, x0, x1, y0, title, out.titles[g])) {
                 room[g] = width_of(title) + 4;
                 titled = false;
             }
         }
-        if (!canvas.ok()) return {};
+        if (!canvas.ok()) return false;
         if (!titled) continue;
-        std::vector<std::string> rows = canvas.rows();
-        while (!rows.empty() && rows.back().empty()) rows.pop_back();
-        for (const std::string& row : rows) {
-            if (ftxui::string_width(row) > max_cols) return {};
-        }
-        return rows;
+        out.rows = canvas.rows();
+        while (!out.rows.empty() && out.rows.back().empty()) out.rows.pop_back();
+        return true;
     }
-    return {};
+    return false;
+}
+
+std::vector<std::string> draw_flowchart(const std::string& source, int max_cols) {
+    Flowchart chart;
+    FlowDrawing drawing;
+    if (max_cols <= 0 || !parse_flowchart(source, chart) || !draw_chart(chart, {}, drawing)) {
+        return {};
+    }
+    for (const std::string& row : drawing.rows) {
+        if (ftxui::string_width(row) > max_cols) return {};
+    }
+    return drawing.rows;
 }
