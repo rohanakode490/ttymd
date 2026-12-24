@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ttymd VERSION 0.1.0 LANGUAGES C CXX)
+project(ttymd VERSION 0.2.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -184,3 +184,15 @@ install(FILES ${microtex_SOURCE_DIR}/res/lm-math/latinmodern-math.clm2
               ${microtex_SOURCE_DIR}/res/lm-math/README
         DESTINATION ${CMAKE_INSTALL_DATADIR}/ttymd/fonts)
 install(DIRECTORY plugin ftplugin DESTINATION ${CMAKE_INSTALL_DATADIR}/nvim/site)
+
+# A .deb for Ubuntu 24.04 and its kin: configure with -DCMAKE_INSTALL_PREFIX=/usr, then `cpack -G DEB`.
+set(CPACK_PACKAGE_NAME ttymd)
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Markdown, images, math and diagrams in the terminal")
+set(CPACK_PACKAGE_CONTACT "rohanakode490 <rohanakode490@users.noreply.github.com>")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/rohanakode490/ttymd")
+set(CPACK_DEBIAN_PACKAGE_SECTION utils)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS "neovim")
+include(CPack)

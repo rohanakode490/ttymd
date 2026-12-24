@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # to attach files to the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libfontconfig-dev \
+            libwebp-dev libtiff-dev libavif-dev neovim
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: The tag must name this version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$(build/ttymd --version)" = "ttymd ${TAG#v}"
+      - name: Package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd build && cpack -G DEB)
+          mkdir dist
+          mv build/*.deb dist/
+          git archive --prefix="ttymd-${TAG#v}/" -o "dist/ttymd-${TAG#v}.tar.gz" HEAD
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
