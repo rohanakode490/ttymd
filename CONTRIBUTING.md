@@ -17,7 +17,7 @@ Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Building and testing
 
-You need a C++17 compiler, CMake 3.28 or newer, and the libraries listed in the [README](README.md#quick-start).
+You need a C++17 compiler, CMake 3.28 or newer, and the libraries listed in the [README](README.md#build-from-source).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
