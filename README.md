@@ -11,9 +11,25 @@ Read Markdown in your terminal, with images, math, diagrams and copy buttons for
 - **Plain headings.** No `#` characters, just styling.
 - **Safe on untrusted files.** Control characters are stripped, nothing is fetched from the network, and no document can run a command. See [SECURITY.md](SECURITY.md).
 
-> **Status: early, 0.1.** Built and tested on Linux (Ubuntu 24.04) and seen working in Kitty inside tmux. On macOS it builds and passes its tests, but has not been tried in a real terminal there. Windows is not supported; see [Platforms](#platforms).
+> **Status: early, 0.2.** Built and tested on Linux (Ubuntu 24.04) and seen working in Kitty inside tmux. On macOS it builds and passes its tests, but has not been tried in a real terminal there. Windows is not supported; see [Platforms](#platforms).
 
-## Quick start
+## Install
+
+Homebrew, on macOS or Linux. It builds from source, which takes a few minutes:
+
+```sh
+brew install rohanakode490/ttymd/ttymd
+```
+
+Ubuntu 24.04: download the `.deb` from the [latest release](https://github.com/rohanakode490/ttymd/releases/latest), then:
+
+```sh
+sudo apt install ./ttymd_0.2.0_amd64.deb
+```
+
+Anywhere else, or to work on `ttymd`, build it yourself.
+
+## Build from source
 
 On Ubuntu or Debian (`libavif-dev` is optional, for AVIF images). `ttymd` installs to `~/.local/bin`, which needs to be on your `PATH`.
 
